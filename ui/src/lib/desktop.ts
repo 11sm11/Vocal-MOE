@@ -1,6 +1,7 @@
 // The desktop app's bridge (docs/desktop-app.md): `window.bmoeDesktop`, present only inside the
 // app's own window. Every use goes through here, so a browser (or a phone on the network) gets a
 // plain "not here" instead of a TypeError, and a bridge call that throws is an answer, not a crash.
+import type { ToolsPatch, ToolsState } from './tools';
 
 export interface DesktopPrefs {
   closeToTray?: boolean;
@@ -34,9 +35,16 @@ export interface DesktopBridge {
   restartServer(): unknown;
   newNetworkKey(): unknown;
   applyUpdate(path: string): unknown;
+  // The Windows app's tools (lib/tools); an older app, or another system, has none of these.
+  toolsState(): ToolsState | null | Promise<ToolsState | null>;
+  toolsSet(patch: ToolsPatch): ToolsState | Promise<ToolsState>;
+  toolsAnswer(id: number, yes: boolean): unknown;
+  toolsImport(text: string): { ok: boolean; message: string } | Promise<{ ok: boolean; message: string }>;
+  toolsEnable(name: string, on: boolean): ToolsState | Promise<ToolsState>;
+  toolsDelete(name: string): ToolsState | Promise<ToolsState>;
 }
 
-const CALLS: (keyof DesktopBridge)[] = ['info', 'pickFolder', 'pickFile', 'notify', 'openExternal', 'setPrefs', 'restartServer', 'newNetworkKey', 'applyUpdate'];
+const CALLS: (keyof DesktopBridge)[] = ['info', 'pickFolder', 'pickFile', 'notify', 'openExternal', 'setPrefs', 'restartServer', 'newNetworkKey', 'applyUpdate', 'toolsState', 'toolsSet', 'toolsAnswer', 'toolsImport', 'toolsEnable', 'toolsDelete'];
 
 /** Whether the app has this call: an older one may not. */
 export const desktopHas = (name: keyof DesktopBridge, scope: unknown = globalThis): boolean =>
@@ -93,4 +101,11 @@ export const desktop = {
     await call('applyUpdate', [path], scope);
     return true;
   },
+  /** Settings > Tools: null outside the app or when it has no tools. */
+  toolsState: (scope: unknown = globalThis) => call<ToolsState>('toolsState', [], scope),
+  toolsSet: (patch: ToolsPatch, scope: unknown = globalThis) => call<ToolsState>('toolsSet', [patch], scope),
+  toolsAnswer: (id: number, yes: boolean, scope: unknown = globalThis) => call('toolsAnswer', [id, yes], scope),
+  toolsImport: (text: string, scope: unknown = globalThis) => call<{ ok: boolean; message: string }>('toolsImport', [text], scope),
+  toolsEnable: (name: string, on: boolean, scope: unknown = globalThis) => call<ToolsState>('toolsEnable', [name, on], scope),
+  toolsDelete: (name: string, scope: unknown = globalThis) => call<ToolsState>('toolsDelete', [name], scope),
 };

@@ -11,6 +11,7 @@
   import type { LibraryActions } from '../../stores/library.svelte';
   import { server } from '../../stores/server.svelte';
   import { t, tp } from '../../lib/text';
+  import { setVisionChoice, visionChoice, visionOptions } from '../../lib/visionChoice';
 
   let {
     data,
@@ -45,6 +46,14 @@
     };
     go(on);
     return { update: go };
+  }
+
+  // The vision file picked for each model (lib/visionChoice), redrawn when one changes.
+  let visionRev = $state(0);
+  const projectors = $derived(companions.filter((c) => c.role === 'projector'));
+  function pickVision(path: string, choice: string) {
+    setVisionChoice(path, choice);
+    visionRev++;
   }
 
   const stateClass: Record<RowState, string> = {
@@ -102,6 +111,17 @@
         <p class="err" role="alert">
           {tp('models.confirmDelete', m.files.length, { size: formatBytes(m.bytes) })}
         </p>
+      {/if}
+      {#if m && (r.state === 'loaded' || r.state === 'on_disk')}
+        <!-- "Vision file" as on the Android Models screen: Automatic, None, or one of the projectors
+             here. Saved for this model and sent with its next Load or Reload. -->
+        {@const options = visionOptions(m.path, projectors, visionRev)}
+        <label class="vision">
+          <span>{t('models.visionFile')}</span>
+          <select value={visionChoice(m.path)} onchange={(e) => pickVision(m.path, e.currentTarget.value)}>
+            {#each options as o (o.value)}<option value={o.value} selected={o.value === visionChoice(m.path)}>{o.label}</option>{/each}
+          </select>
+        </label>
       {/if}
     </div>
     <div class="actions">
@@ -232,6 +252,13 @@
     flex-wrap: wrap;
     gap: var(--s2);
     align-items: center;
+  }
+  .vision {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    margin: var(--s2) 0 0;
+    font-size: var(--fs-sm);
   }
   .companions {
     margin-top: var(--s3);

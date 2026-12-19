@@ -77,7 +77,26 @@ set_property(TARGET webview_core_headers PROPERTY INTERFACE_SYSTEM_INCLUDE_DIREC
              ${CMAKE_SOURCE_DIR}/third_party/webview/core/include)
 
 # WIN32: a windowed program, with no console of its own.
-add_executable(bmoe-desktop WIN32 main.cpp supervisor.cpp ${BMOE_DESKTOP_OS_SOURCES})
+# The Windows app's tools (tools_server.h): the Android app's tools, served over loopback HTTP.
+# Custom tools run in QuickJS (third_party/quickjs, MIT).
+set(BMOE_DESKTOP_TOOLS_SOURCES "")
+if(WIN32)
+    set(BMOE_QJS ${CMAKE_SOURCE_DIR}/third_party/quickjs)
+    add_library(bmoe_quickjs STATIC ${BMOE_QJS}/quickjs.c ${BMOE_QJS}/dtoa.c ${BMOE_QJS}/libregexp.c
+                                   ${BMOE_QJS}/libunicode.c ${BMOE_QJS}/cutils.c)
+    target_include_directories(bmoe_quickjs PUBLIC ${BMOE_QJS})
+    target_compile_definitions(bmoe_quickjs PRIVATE CONFIG_VERSION="2025-09-13")
+    if(MSVC)
+        target_compile_options(bmoe_quickjs PRIVATE /w)
+        target_compile_definitions(bmoe_quickjs PRIVATE _CRT_SECURE_NO_WARNINGS)
+    else()
+        target_compile_options(bmoe_quickjs PRIVATE -w)
+    endif()
+    set(BMOE_DESKTOP_TOOLS_SOURCES tools_server.cpp)
+    list(APPEND BMOE_DESKTOP_OS_LIBS bmoe_quickjs ws2_32 advapi32)
+endif()
+
+add_executable(bmoe-desktop WIN32 main.cpp supervisor.cpp ${BMOE_DESKTOP_OS_SOURCES} ${BMOE_DESKTOP_TOOLS_SOURCES})
 bmoe_utf8_process(bmoe-desktop)
 target_link_libraries(bmoe-desktop PRIVATE bmoe_desktop_core bmoe_server_platform cpp-httplib webview::core
                                            ${BMOE_DESKTOP_OS_LIBS})

@@ -1,8 +1,11 @@
 <script lang="ts">
-  // Model output as sanitised Markdown (lib/markdown), with a copy button on every code block. The
-  // buttons are this UI's own, added after the sanitiser ran: the model's text can carry none.
+  // Model output as sanitised Markdown (lib/markdown), with a copy button and a download button on
+  // every code block. The buttons are this UI's own, added after the sanitiser ran: the model's text
+  // can carry none.
   import { renderMarkdown } from '../../lib/markdown';
   import { copier } from '../../lib/clipboard';
+  import { codeFileName } from '../../lib/codeDownload';
+  import { saveText } from '../../lib/save';
   import { t } from '../../lib/text';
 
   let { text }: { text: string } = $props();
@@ -29,7 +32,15 @@
         btn.textContent = t('action.copy');
         const copy = copier((_, state) => (btn.textContent = t(LABEL[state])), { failureStays: false });
         btn.addEventListener('click', () => copy(pre.textContent ?? ''));
-        bar.append(name, btn);
+        const dl = document.createElement('button');
+        dl.type = 'button';
+        dl.className = 'ghost small';
+        dl.textContent = t('action.download');
+        dl.addEventListener('click', () => saveText(codeFileName(lang), pre.textContent ?? ''));
+        const buttons = document.createElement('span');
+        buttons.className = 'code-buttons';
+        buttons.append(btn, dl);
+        bar.append(name, buttons);
         wrap.prepend(bar);
       }
     };
@@ -89,7 +100,7 @@
     border: var(--edge) solid var(--line);
     border-radius: var(--radius);
     background: var(--code-bg);
-    overflow: hidden;
+    /* Not hidden: an ancestor that clips would keep the bar from sticking to the chat's scroll. */
   }
   .md :global(.code-block pre) {
     margin: 0;
@@ -97,7 +108,13 @@
     border-radius: 0;
     white-space: pre;
   }
+  /* The bar (language, Copy, Download) stays at the top of the chat while a long block scrolls by. */
   .md :global(.code-bar) {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--code-bg);
+    border-radius: var(--radius) var(--radius) 0 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -106,6 +123,14 @@
     font-size: var(--fs-xs);
     color: var(--muted);
     font-family: var(--mono);
+  }
+  .md :global(.code-block pre) {
+    border-radius: 0 0 var(--radius) var(--radius);
+  }
+  .md :global(.code-buttons) {
+    display: flex;
+    align-items: center;
+    gap: var(--s1);
   }
   .md :global(.code-bar button) {
     font-family: var(--ui);

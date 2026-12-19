@@ -4,6 +4,7 @@
   // screen when there is no room beside it.
   import { onMount, untrack } from 'svelte';
   import Logo from './components/Logo.svelte';
+  import ToolApproval from './components/ToolApproval.svelte';
   import Icon from './components/Icon.svelte';
   import PreviewPane from './components/PreviewPane.svelte';
   import ModelCard from './components/ModelCard.svelte';
@@ -177,6 +178,8 @@
       {/if}
     </div>
   </main>
+
+<ToolApproval />
 
   {#if preview.open && router.route === 'chat'}
     {#if previewBeside}

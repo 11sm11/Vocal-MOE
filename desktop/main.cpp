@@ -6,6 +6,9 @@
 #include "app_core.h"
 #include "os.h"
 #include "supervisor.h"
+#ifdef _WIN32
+#include "tools_server.h"
+#endif
 
 #include "platform.h"
 #include "server.h"
@@ -20,6 +23,7 @@
 #include <cstdio>
 #include <deque>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <thread>
 
@@ -157,6 +161,9 @@ public:
     void shutdown() {
         quitting_ = true;
         sup_.stop();
+#ifdef _WIN32
+        tools_.reset(); // stops the tool server and takes its entry out of mcp.json
+#endif
         serial_.finish();
         sup_.stop();
     }
@@ -184,6 +191,16 @@ private:
             notice_.clear();
         }
         std::string err;
+#ifdef _WIN32
+        // The app's own tools (the Android app's), listening and named in mcp.json before the
+        // engine starts and reads it. Started once; a restart of the engine keeps them.
+        if (!tools_) {
+            tools_ = std::make_unique<tools::ToolServer>(data_dir_, [this] {
+                w_.dispatch([this] { w_.eval("window.dispatchEvent(new Event('bmoe-tools-changed'))"); });
+            });
+            tools_->start();
+        }
+#endif
         // The key exists before a server that reads it starts; one that cannot be written keeps the
         // server on this computer rather than open to the network.
         const bool network = prefs().serve_on_network && !network_key(key_path_, false, err).empty();
@@ -365,6 +382,27 @@ private:
             if (prefs().serve_on_network) serial_.post([this] { start_server(); });
             return json(true);
         });
+#ifdef _WIN32
+        // Settings > Tools, and the approval of a tool the model wants to add.
+        bind("toolsState", [this](const json &) { return tools_ ? tools_->state() : json(); });
+        bind("toolsSet", [this](const json & a) {
+            if (!tools_) return json();
+            if (a.empty() || !a[0].is_object()) throw std::runtime_error("expected an object of tool settings");
+            return tools_->set(a[0]);
+        });
+        bind("toolsAnswer", [this](const json & a) {
+            if (!tools_) return json();
+            if (a.size() < 2 || !a[0].is_number() || !a[1].is_boolean()) throw std::runtime_error("expected an id and true or false");
+            return tools_->answer(a[0].get<long long>(), a[1].get<bool>());
+        });
+        bind("toolsImport", [this](const json & a) { return tools_ ? tools_->import_tool(arg_string(a, 0)) : json(); });
+        bind("toolsEnable", [this](const json & a) {
+            if (!tools_) return json();
+            if (a.size() < 2 || !a[1].is_boolean()) throw std::runtime_error("expected a name and true or false");
+            return tools_->set_enabled(arg_string(a, 0), a[1].get<bool>());
+        });
+        bind("toolsDelete", [this](const json & a) { return tools_ ? tools_->remove(arg_string(a, 0)) : json(); });
+#endif
         bind("applyUpdate", [this](const json & a) {
             const std::string path = arg_string(a, 0);
             if (!is_update_file(path, updates_dir_))
@@ -386,6 +424,9 @@ private:
     bool has_tray_ = false;
     std::atomic<bool> quitting_{false};
     std::deque<std::chrono::steady_clock::time_point> restarts_; // the serial thread's
+#ifdef _WIN32
+    std::unique_ptr<tools::ToolServer> tools_; // Windows: the app's tools (tools_server.h)
+#endif
     ServerSupervisor sup_;
     Serial serial_; // last: its thread is the first thing stopped
 };

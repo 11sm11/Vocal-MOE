@@ -2,6 +2,7 @@
 import { SseParser } from './sse';
 import type { SseEvent } from './sse';
 import { auth } from './auth';
+import { loadBody } from './visionChoice';
 import {
   isConfig,
   isDecideResult,
@@ -164,7 +165,7 @@ export const api = {
   params: () => request<ParamSpec[]>('GET', 'api/params', undefined, isParamSpecList),
   config: () => request<Config>('GET', 'api/config', undefined, isConfig),
   updateConfig: (update: ConfigUpdate) => request<Config>('PUT', 'api/config', update, isConfig),
-  load: (model?: string) => request<unknown>('POST', 'api/session/load', model ? { model } : {}),
+  load: (model?: string) => request<unknown>('POST', 'api/session/load', loadBody(model)),
   unload: () => request<unknown>('POST', 'api/session/unload'),
   cancel: () => request<unknown>('POST', 'api/cancel'),
   models: () => request<ModelsResponse>('GET', 'api/models', undefined, isModelsResponse),

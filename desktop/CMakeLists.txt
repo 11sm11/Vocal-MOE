@@ -81,12 +81,25 @@ set_property(TARGET webview_core_headers PROPERTY INTERFACE_SYSTEM_INCLUDE_DIREC
 # Custom tools run in QuickJS (third_party/quickjs, MIT).
 set(BMOE_DESKTOP_TOOLS_SOURCES "")
 if(WIN32)
+    if(MSVC)
+        # QuickJS is written for GCC/Clang (__int128, __attribute__, __builtin_*): build its C
+        # files with clang-cl, which targets the same MSVC ABI, when it is installed.
+        find_program(BMOE_CLANG_CL clang-cl)
+        if(BMOE_CLANG_CL)
+            set(CMAKE_C_COMPILER "${BMOE_CLANG_CL}")
+        endif()
+    endif()
     # The top-level project enables only CXX; QuickJS is C.
     enable_language(C)
     set(BMOE_QJS ${CMAKE_SOURCE_DIR}/third_party/quickjs)
     add_library(bmoe_quickjs STATIC ${BMOE_QJS}/quickjs.c ${BMOE_QJS}/dtoa.c ${BMOE_QJS}/libregexp.c
                                    ${BMOE_QJS}/libunicode.c ${BMOE_QJS}/cutils.c)
     target_include_directories(bmoe_quickjs PUBLIC ${BMOE_QJS})
+    if(MSVC)
+        # <sys/time.h> and gettimeofday, which the Microsoft headers do not have.
+        target_include_directories(bmoe_quickjs PRIVATE ${BMOE_QJS}/win32-compat)
+        target_compile_definitions(bmoe_quickjs PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    endif()
     target_compile_definitions(bmoe_quickjs PRIVATE CONFIG_VERSION="2025-09-13")
     if(MSVC)
         target_compile_options(bmoe_quickjs PRIVATE /w)

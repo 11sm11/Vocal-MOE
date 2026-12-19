@@ -98,14 +98,18 @@ if(WIN32)
             message(FATAL_ERROR "clang-cl is needed to build QuickJS for the Windows app's tools")
         endif()
         set(BMOE_QJS_OBJS "")
-        foreach(src quickjs dtoa libregexp libunicode cutils)
-            set(obj ${CMAKE_CURRENT_BINARY_DIR}/quickjs-clang/${src}.obj)
+        # int128_builtins.c supplies __udivti3 etc., which clang-cl emits for QuickJS's
+        # unsigned __int128 division and the MSVC linker does not provide.
+        foreach(src quickjs dtoa libregexp libunicode cutils win32-compat/int128_builtins)
+            get_filename_component(name ${src} NAME)
+            set(obj ${CMAKE_CURRENT_BINARY_DIR}/quickjs-clang/${name}.obj)
             add_custom_command(OUTPUT ${obj}
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/quickjs-clang
                 COMMAND "${BMOE_CLANG_CL}" /nologo /c /O2 /MD /w -DCONFIG_VERSION=\"2025-09-13\" -D_CRT_SECURE_NO_WARNINGS
                         -DWIN32_LEAN_AND_MEAN -DNOMINMAX /I${BMOE_QJS} /I${BMOE_QJS}/win32-compat /FI${BMOE_QJS}/win32-compat/win32-compat.h
                         "${BMOE_QJS}/${src}.c" /Fo${obj}
                 DEPENDS ${BMOE_QJS}/${src}.c ${BMOE_QJS}/win32-compat/sys/time.h ${BMOE_QJS}/win32-compat/win32-compat.h
+                        ${BMOE_QJS}/win32-compat/int128_builtins.c
                 COMMENT "clang-cl ${src}.c"
                 VERBATIM)
             list(APPEND BMOE_QJS_OBJS ${obj})

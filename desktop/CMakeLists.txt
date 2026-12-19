@@ -81,36 +81,61 @@ set_property(TARGET webview_core_headers PROPERTY INTERFACE_SYSTEM_INCLUDE_DIREC
 # Custom tools run in QuickJS (third_party/quickjs, MIT).
 set(BMOE_DESKTOP_TOOLS_SOURCES "")
 if(WIN32)
-    if(MSVC)
-        # QuickJS is written for GCC/Clang (__int128, __attribute__, __builtin_*): build its C
-        # files with clang-cl, which targets the same MSVC ABI, when it is installed.
-        find_program(BMOE_CLANG_CL clang-cl)
-        if(BMOE_CLANG_CL)
-            set(CMAKE_C_COMPILER "${BMOE_CLANG_CL}")
-        endif()
-    endif()
     # The top-level project enables only CXX; QuickJS is C.
     enable_language(C)
     set(BMOE_QJS ${CMAKE_SOURCE_DIR}/third_party/quickjs)
-    add_library(bmoe_quickjs STATIC ${BMOE_QJS}/quickjs.c ${BMOE_QJS}/dtoa.c ${BMOE_QJS}/libregexp.c
-                                   ${BMOE_QJS}/libunicode.c ${BMOE_QJS}/cutils.c)
-    target_include_directories(bmoe_quickjs PUBLIC ${BMOE_QJS})
+    set(BMOE_QJS_CLANG "")
     if(MSVC)
-        # <sys/time.h> and gettimeofday, which the Microsoft headers do not have.
-        target_include_directories(bmoe_quickjs PRIVATE ${BMOE_QJS}/win32-compat)
-        target_compile_definitions(bmoe_quickjs PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-    endif()
-    target_compile_definitions(bmoe_quickjs PRIVATE CONFIG_VERSION="2025-09-13")
-    if(MSVC)
-        target_compile_options(bmoe_quickjs PRIVATE /w)
-        target_compile_definitions(bmoe_quickjs PRIVATE _CRT_SECURE_NO_WARNINGS)
+        # QuickJS is written for GCC/Clang (__int128, __attribute__, __builtin_*). C is already
+        # enabled by llama.cpp with cl, so its C files are compiled here with clang-cl (same MSVC
+        # ABI) and archived; bmoe_quickjs is then that static library.
+        find_program(BMOE_CLANG_CL clang-cl
+            HINTS "${CMAKE_CXX_COMPILER}/../../../../Llvm/x64/bin"
+                  "C:/Program Files/LLVM/bin"
+                  "C:/Program Files/Microsoft Visual Studio/2022/Enterprise/VC/Tools/Llvm/x64/bin"
+                  "C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Tools/Llvm/x64/bin")
+        if(NOT BMOE_CLANG_CL)
+            message(FATAL_ERROR "clang-cl is needed to build QuickJS for the Windows app's tools")
+        endif()
+        set(BMOE_QJS_OBJS "")
+        foreach(src quickjs dtoa libregexp libunicode cutils)
+            set(obj ${CMAKE_CURRENT_BINARY_DIR}/quickjs-clang/${src}.obj)
+            add_custom_command(OUTPUT ${obj}
+                COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/quickjs-clang
+                COMMAND "${BMOE_CLANG_CL}" /nologo /c /O2 /MD /w -DCONFIG_VERSION=\"2025-09-13\" -D_CRT_SECURE_NO_WARNINGS
+                        -DWIN32_LEAN_AND_MEAN -DNOMINMAX -I"${BMOE_QJS}" -I"${BMOE_QJS}/win32-compat"
+                        "${BMOE_QJS}/${src}.c" /Fo${obj}
+                DEPENDS ${BMOE_QJS}/${src}.c ${BMOE_QJS}/win32-compat/sys/time.h
+                COMMENT "clang-cl ${src}.c"
+                VERBATIM)
+            list(APPEND BMOE_QJS_OBJS ${obj})
+        endforeach()
+        set(BMOE_QJS_LIB ${CMAKE_CURRENT_BINARY_DIR}/quickjs-clang/bmoe_quickjs.lib)
+        add_custom_command(OUTPUT ${BMOE_QJS_LIB}
+            COMMAND "${CMAKE_AR}" /nologo /OUT:${BMOE_QJS_LIB} ${BMOE_QJS_OBJS}
+            DEPENDS ${BMOE_QJS_OBJS}
+            VERBATIM)
+        add_custom_target(bmoe_quickjs_clang DEPENDS ${BMOE_QJS_LIB})
+        add_library(bmoe_quickjs STATIC IMPORTED GLOBAL)
+        set_target_properties(bmoe_quickjs PROPERTIES IMPORTED_LOCATION ${BMOE_QJS_LIB})
+        add_dependencies(bmoe_quickjs bmoe_quickjs_clang)
+        set(BMOE_QJS_CLANG TRUE)
+        message(STATUS "bmoe-desktop: QuickJS built with ${BMOE_CLANG_CL}")
     else()
+        add_library(bmoe_quickjs STATIC ${BMOE_QJS}/quickjs.c ${BMOE_QJS}/dtoa.c ${BMOE_QJS}/libregexp.c
+                                       ${BMOE_QJS}/libunicode.c ${BMOE_QJS}/cutils.c)
+        target_include_directories(bmoe_quickjs PUBLIC ${BMOE_QJS})
+        target_compile_definitions(bmoe_quickjs PRIVATE CONFIG_VERSION="2025-09-13")
         target_compile_options(bmoe_quickjs PRIVATE -w)
     endif()
     set(BMOE_DESKTOP_TOOLS_SOURCES tools_server.cpp)
     list(APPEND BMOE_DESKTOP_OS_LIBS bmoe_quickjs ws2_32 advapi32)
 endif()
 
+if(BMOE_DESKTOP_TOOLS_SOURCES AND MSVC)
+    # An imported library does not carry its build rule to what links it.
+    set(BMOE_DESKTOP_QJS_DEP bmoe_quickjs_clang)
+endif()
 add_executable(bmoe-desktop WIN32 main.cpp supervisor.cpp ${BMOE_DESKTOP_OS_SOURCES} ${BMOE_DESKTOP_TOOLS_SOURCES})
 bmoe_utf8_process(bmoe-desktop)
 target_link_libraries(bmoe-desktop PRIVATE bmoe_desktop_core bmoe_server_platform cpp-httplib webview::core
@@ -121,5 +146,8 @@ target_compile_definitions(bmoe-desktop PRIVATE BMOE_VERSION="${PROJECT_VERSION}
 set_target_properties(bmoe-desktop PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 if(TARGET bmoe-server)
     add_dependencies(bmoe-desktop bmoe-server)
+endif()
+if(BMOE_DESKTOP_QJS_DEP)
+    add_dependencies(bmoe-desktop ${BMOE_DESKTOP_QJS_DEP})
 endif()
 message(STATUS "bmoe-desktop: enabled")

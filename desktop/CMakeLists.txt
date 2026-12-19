@@ -128,7 +128,27 @@ if(WIN32)
         target_compile_definitions(bmoe_quickjs PRIVATE CONFIG_VERSION="2025-09-13")
         target_compile_options(bmoe_quickjs PRIVATE -w)
     endif()
-    set(BMOE_DESKTOP_TOOLS_SOURCES tools_server.cpp)
+    if(MSVC)
+        # tools_server.cpp includes quickjs.h, whose 64-bit JSValue macros are C compound literals
+        # with designated initializers; cl rejects them in C++ (/std:c++17), clang-cl accepts them.
+        set(BMOE_TS_OBJ ${CMAKE_CURRENT_BINARY_DIR}/quickjs-clang/tools_server.obj)
+        set(BMOE_WV2 "${CMAKE_BINARY_DIR}/_deps/microsoft_web_webview2-src/build/native/include")
+        add_custom_command(OUTPUT ${BMOE_TS_OBJ}
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/quickjs-clang
+            COMMAND "${BMOE_CLANG_CL}" /nologo /c /TP /std:c++17 /EHsc /O2 /MD /W4 -utf-8
+                    -DBMOE_VERSION="\"${PROJECT_VERSION}\""
+                    /I${CMAKE_CURRENT_SOURCE_DIR} /I${CMAKE_SOURCE_DIR}/core/include /I${CMAKE_SOURCE_DIR}/server
+                    /I${CMAKE_SOURCE_DIR}/frontend /I${CMAKE_SOURCE_DIR}/third_party/llama.cpp/vendor
+                    /I${CMAKE_SOURCE_DIR}/third_party/webview/core/include /I${BMOE_WV2}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/tools_server.cpp /Fo${BMOE_TS_OBJ}
+            DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools_server.cpp ${CMAKE_CURRENT_SOURCE_DIR}/tools_server.h
+            COMMENT "clang-cl tools_server.cpp"
+            VERBATIM)
+        set_source_files_properties(${BMOE_TS_OBJ} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+        set(BMOE_DESKTOP_TOOLS_SOURCES ${BMOE_TS_OBJ})
+    else()
+        set(BMOE_DESKTOP_TOOLS_SOURCES tools_server.cpp)
+    endif()
     list(APPEND BMOE_DESKTOP_OS_LIBS bmoe_quickjs ws2_32 advapi32)
 endif()
 

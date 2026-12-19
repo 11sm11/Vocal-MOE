@@ -19,6 +19,7 @@
   import { BUILTIN_AGENT, MODES, type Mode } from '../../lib/agent';
   import { autosize } from '../../lib/actions/autosize';
   import { agent } from '../../stores/agent.svelte';
+  import { rag } from '../../stores/rag.svelte';
   import { server } from '../../stores/server.svelte';
   import { t } from '../../lib/text';
   import { href } from '../../lib/route';
@@ -39,6 +40,28 @@
   let think = $state<boolean | null>(null);
   let area: HTMLTextAreaElement | undefined = $state();
   let pathOpen = $state(false);
+  let docPickerOpen = $state(false);
+  let docPickerWrap: HTMLDivElement | undefined = $state();
+
+  $effect(() => {
+    void rag.init();
+  });
+
+  $effect(() => {
+    if (!docPickerOpen) return;
+    const onPointer = (e: PointerEvent) => {
+      if (docPickerWrap && !docPickerWrap.contains(e.target as Node)) docPickerOpen = false;
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') docPickerOpen = false;
+    };
+    window.addEventListener('pointerdown', onPointer);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      window.removeEventListener('pointerdown', onPointer);
+      window.removeEventListener('keydown', onEsc);
+    };
+  });
 
   // Who does the work (GET /api/agent; AgentChip): the built-in agent, or another that needs a folder.
   let chosen = $derived(agent.caps.agents.find((a) => a.id === agent.agentId) ?? null);
@@ -67,7 +90,16 @@
       ? [{ value: 'image', label: t('composer.image.add'), description: canImage ? t('composer.image.hint') : imageWhyNot, disabled: !canImage }]
       : []),
     ...(!choose
-      ? [{ value: 'file', label: t('composer.file.add'), description: t('composer.file.hint') }]
+      ? [
+          { value: 'file', label: t('composer.file.add'), description: t('composer.file.hint') },
+          {
+            value: 'docs',
+            label: t('composer.docs.include'),
+            description: rag.hasDocuments ? `${t('composer.docs.hint')} (${rag.selectionSummary})` : t('composer.docs.noneIndexed'),
+            on: rag.includeDocuments,
+            disabled: !rag.hasDocuments,
+          },
+        ]
       : []),
     ...(local && localReady ? [{ value: 'choose', label: t('choose.toggle'), description: t('choose.hint'), on: choose }] : []),
   ]);
@@ -75,7 +107,10 @@
     if (v === 'think') think = !thinking;
     else if (v === 'image') attachments?.pick();
     else if (v === 'file') fileAttachments?.pick();
-    else if (v === 'choose') choose = !choose;
+    else if (v === 'docs') {
+      rag.toggleIncludeDocuments();
+      if (!rag.includeDocuments) docPickerOpen = false;
+    } else if (v === 'choose') choose = !choose;
   }
   // A finger has no Enter key to learn about: the placeholder says so only where there is a keyboard.
   let coarse = $state(false);
@@ -247,6 +282,59 @@
           {/snippet}
         </Menu>
         {#if choose}<span class="state">{t('choose.on')}</span>{/if}
+        {#if rag.composerBadge}
+          <div class="docs-pill-wrap" bind:this={docPickerWrap}>
+            <button
+              type="button"
+              class="docs-pill"
+              aria-expanded={docPickerOpen}
+              aria-label={t('composer.docs.pickerLabel')}
+              onclick={() => (docPickerOpen = !docPickerOpen)}
+            >
+              <Icon name="file" size={13} />
+              <span>{rag.composerBadge}</span>
+              <Icon name="chevronDown" size={12} />
+            </button>
+            {#if docPickerOpen}
+              <div class="docs-popover" role="dialog" aria-label={t('composer.docs.pickerLabel')}>
+                <div class="docs-popover-head">
+                  <div class="docs-popover-actions">
+                    <button type="button" class="ghost small" onclick={() => rag.selectAllDocuments()}>
+                      {t('settings.documents.selectAll')}
+                    </button>
+                    <button type="button" class="ghost small" onclick={() => rag.selectNoDocuments()}>
+                      {t('settings.documents.selectNone')}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    class="ghost small"
+                    onclick={() => {
+                      rag.setIncludeDocuments(false);
+                      docPickerOpen = false;
+                    }}
+                  >
+                    {t('composer.docs.turnOff')}
+                  </button>
+                </div>
+                <ul class="docs-popover-list">
+                  {#each rag.documents as d (d.id)}
+                    <li>
+                      <label class="docs-popover-item">
+                        <input
+                          type="checkbox"
+                          checked={rag.selectedDocIds.has(d.id)}
+                          onchange={() => rag.toggleDocument(d.id)}
+                        />
+                        <span class="docs-popover-name" title={d.fileName}>{d.fileName}</span>
+                      </label>
+                    </li>
+                  {/each}
+                </ul>
+              </div>
+            {/if}
+          </div>
+        {/if}
         <!-- Said only when this message departs from the setting: a default is not news. -->
         {#if canThink && think !== null && think !== thinkDefault}<span class="state">{thinking ? t('composer.think') : t('composer.think.off')}</span>{/if}
       {/if}
@@ -292,6 +380,78 @@
     font-size: var(--fs-sm);
     color: var(--accent-ink);
     font-weight: 550;
+  }
+  .docs-pill-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+  .docs-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.25rem 0.6rem;
+    min-height: 1.85rem;
+    font-size: var(--fs-sm);
+    font-weight: 550;
+    color: var(--accent-ink);
+    background: var(--accent-soft, rgba(59, 130, 246, 0.12));
+    border: var(--edge) solid var(--accent-ink);
+    border-radius: 999px;
+  }
+  .docs-popover {
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 0.4rem);
+    z-index: 40;
+    width: min(20rem, 85vw);
+    background: var(--surface);
+    border: var(--edge) solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+    padding: var(--s2);
+    display: flex;
+    flex-direction: column;
+    gap: var(--s2);
+  }
+  .docs-popover-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s1);
+    border-bottom: var(--edge) solid var(--line);
+    padding-bottom: var(--s1);
+  }
+  .docs-popover-actions {
+    display: flex;
+    gap: var(--s1);
+  }
+  .docs-popover-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 14rem;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .docs-popover-item {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    padding: 0.25rem 0.35rem;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    font-size: var(--fs-sm);
+  }
+  .docs-popover-item:hover {
+    background: var(--surface-hover, rgba(0, 0, 0, 0.04));
+  }
+  .docs-popover-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .composer {
     display: flex;

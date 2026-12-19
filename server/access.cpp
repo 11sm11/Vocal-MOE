@@ -136,7 +136,12 @@ AccessDecision check_access(const AccessPolicy & policy, const RequestFacts & r)
     // The UI's origin is trusted only as far as its script: the page also shows model output, and
     // markup in it is same-origin. A form can post text that parses as JSON but cannot name the
     // type, so every write must.
-    if (api && write && !is_json_content_type(r.content_type))
+    // Binary uploads for host-shared RAG embedding model and vocab use application/octet-stream
+    // (which HTML forms cannot forge, keeping CSRF protection intact).
+    const bool binary_rag =
+        r.method == "POST" && (r.path == "/api/rag/model" || r.path == "/api/rag/vocab") &&
+        r.content_type.compare(0, 24, "application/octet-stream") == 0;
+    if (api && write && !binary_rag && !is_json_content_type(r.content_type))
         return {415, "requests that change something must be sent as Content-Type: application/json", ""};
 
     // Last: a client on the network that passed every rule above, key included, is still not the

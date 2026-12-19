@@ -1127,6 +1127,17 @@ export const en = {
   'settings.documents.indexed': 'Indexed {name}',
   'settings.documents.needModel': 'Import model.onnx and vocab.txt first.',
   'settings.documents.indexFailed': 'Could not index that document.',
+  'settings.documents.includeInChat': 'Include documents in chat',
+  'settings.documents.includeInChat.help': 'Search the checked documents below when sending messages. Off by default on new chats.',
+  'settings.documents.selectDocs': 'Selected documents',
+  'settings.documents.selectAll': 'Select all',
+  'settings.documents.selectNone': 'Select none',
+  'settings.documents.synced': 'Shared with remote browsers via this server',
+  'composer.docs.include': 'Include documents',
+  'composer.docs.hint': 'Search selected documents from your library for this chat',
+  'composer.docs.noneIndexed': 'Add documents in Settings → Documents first',
+  'composer.docs.pickerLabel': 'Documents included in chat',
+  'composer.docs.turnOff': 'Turn off',
 
   // Settings -> Voice (Web Speech API)
   'settings.voice': 'Voice',

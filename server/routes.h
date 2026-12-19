@@ -23,6 +23,8 @@ void register_plan_routes(httplib::Server & svr, App & app);
 // What the server keeps for a person to read: the metrics records and the engine log
 // (metrics_routes.cpp).
 void register_metrics_routes(httplib::Server & svr, App & app);
+// Host-shared RAG documents, quantized vector search, and embedding model/vocab hosting (rag_routes.cpp).
+void register_rag_routes(httplib::Server & svr, App & app);
 
 // The request a chat turn's prompt is rendered from by the loaded model's template.
 GenerateRequest render_request(const ChatRequest & turn);

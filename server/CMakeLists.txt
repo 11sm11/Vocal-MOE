@@ -110,6 +110,7 @@ add_library(bmoe_server_core STATIC
     agent_skills.cpp
     agent_schedule.cpp
     agent_store.cpp
+    rag_store.cpp
     atomic_file.cpp
     provider_protocol.cpp
     config_edit.cpp
@@ -148,6 +149,7 @@ add_library(bmoe_server STATIC
     model_routes.cpp
     plan_routes.cpp
     metrics_routes.cpp
+    rag_routes.cpp
     system_routes.cpp
     server_run.cpp
     engine_host.cpp

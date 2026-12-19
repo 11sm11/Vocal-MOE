@@ -19,6 +19,7 @@
 #include "model_library.h"
 #include "openai_chat.h"
 #include "planner_adapter.h"
+#include "rag_store.h"
 #include "run_log.h"
 #include "server.h"
 #include "server_options.h"
@@ -148,6 +149,7 @@ struct App {
     std::unique_ptr<McpHub> mcp; // before the agent, so it outlives it
     std::unique_ptr<agent::Agent> agent;
     std::unique_ptr<Connections> connections;
+    std::unique_ptr<RagStore> rag;
     AgentRouteDeps agent_routes;
 
     json config_object(const json * rejected = nullptr);

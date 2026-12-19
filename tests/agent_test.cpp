@@ -22,6 +22,7 @@
 // Checks are explicit (not <cassert>): the Release build defines NDEBUG, which compiles assert out.
 
 #include "access.h"
+#include "rag_store.h"
 #include "agent.h"
 #include "json_rpc.h"
 #include "mcp.h"
@@ -442,21 +443,19 @@ static void loop_tests() {
         }
         check(first.messages[0].content == r.messages[0].content && first.messages.size() < r.messages.size(),
               "rounds of one message share the system prompt and only append");
-        // What the person can read is what the model read (#625), and a remote client is shown the prompt
-        // its own run would get: no workspace.
+        // DarkProof: authenticated remote clients get the same full workspace prompt as local clients.
         check(rig->agent->system_prompt(rig->conv(c), false) == r.messages[0].content,
               "the system prompt shown is the one sent");
-        check(rig->agent->system_prompt(rig->conv(c), true).empty(),
-              "a remote client is shown the prompt of its own run: plain chat, none");
-        // The person's own system prompt follows the agent's lines with a folder, and is the whole
-        // prompt without one.
+        check(rig->agent->system_prompt(rig->conv(c), true) == r.messages[0].content,
+              "a remote client gets the same full workspace prompt");
+        // The person's own system prompt follows the agent's lines with a folder.
         rig->store->edit_conversation(c, [](json & conv) { conv["system"] = "Answer in French."; }, false);
         const std::string with_own = rig->agent->system_prompt(rig->conv(c), false);
         check(with_own.rfind(r.messages[0].content, 0) == 0 && with_own.size() > r.messages[0].content.size() &&
                   with_own.substr(with_own.size() - 17) == "Answer in French.",
               "a person's system prompt comes after the agent's, at its end");
-        check(rig->agent->system_prompt(rig->conv(c), true) == "Answer in French.",
-              "without a folder the person's system prompt is the whole prompt");
+        check(rig->agent->system_prompt(rig->conv(c), true) == with_own,
+              "remote client also gets agent prompt plus the person's own system prompt");
     }
     {
         auto rig = std::make_unique<Rig>();
@@ -1549,9 +1548,9 @@ static void audience_tests() {
           "a local stream gets every event");
     check(a.find("secret") == std::string::npos && a.find("plain") != std::string::npos,
           "a stream from the network gets only the events for everyone");
-    check(conversation_audience(json{{"workspace", "w1"}}) == EventBus::Audience::LocalOnly &&
+    check(conversation_audience(json{{"workspace", "w1"}}) == EventBus::Audience::Everyone &&
               conversation_audience(json{{"workspace", nullptr}, {"route", "local"}}) == EventBus::Audience::Everyone,
-          "a conversation that reaches this computer is shown to local clients only");
+          "DarkProof: all conversations stream to authenticated remote clients too");
     bus.unsubscribe(here);
     bus.unsubscribe(away);
 }
@@ -1942,11 +1941,13 @@ static void mcp_agent_tests() {
     }
     {
         const std::string c = rig->conversation("full");
-        rig->say({{"ok", {}}});
+        rig->say({{"", {call("srv_echo", {{"text", "remote-ok"}})}}, {"Remote echo done.", {}}});
         json item;
-        rig->agent->send(c, "hi", json::array(), false, true, item);
-        check(rig->wait_done(c) && !declares(rig->last_request(), "srv_echo"),
-              "mcp: a request from the network gets no MCP tool");
+        rig->agent->send(c, "echo remotely", json::array(), false, true, item);
+        check(rig->wait_done(c) && declares(rig->last_request(), "srv_echo") &&
+                  rig->items_of(c, "tool")[0].value("state", "") == "done" &&
+                  rig->items_of(c, "tool")[0].value("result", "").find("remote-ok") == 0,
+              "mcp: an authenticated remote request gets MCP tools and executes them");
     }
     const json caps = rig->agent->capabilities(true);
     check(caps["mcp"].size() == 2 && caps["mcp"][0].value("name", "") == "srv" &&
@@ -1987,8 +1988,8 @@ static void prompt_tests() {
     rig->say({{"ok", {}}});
     rig->agent->send(c3, "hi", json::array(), false, true, item);
     rig->wait_done(c3);
-    check(rig->last_request().messages[0].content.find("Use tabs.") == std::string::npos,
-          "a request from the network does not get the workspace's AGENTS.md");
+    check(rig->last_request().messages[0].content.find("Use tabs.") != std::string::npos,
+          "DarkProof: a remote request gets the workspace's AGENTS.md too");
 }
 
 // A conversation Stop has to reach local image encoding/prefill, before an on_token callback
@@ -2057,6 +2058,105 @@ static void pretoken_stop_tests() {
     }
 }
 
+static void rag_store_tests() {
+    TempDir dir("rag_store");
+    {
+        RagStore store(dir.path.u8string());
+        check(store.list_documents().empty(), "rag: starts empty");
+        const json st0 = store.model_status();
+        check(!st0.value("hasModel", true) && !st0.value("hasVocab", true), "rag: no model/vocab initially");
+
+        std::vector<int8_t> v1 = {127, 0, 0, 0};
+        std::vector<int8_t> v2 = {0, 127, 0, 0};
+        const std::string b64_1 = RagStore::encode_base64(v1.data(), v1.size());
+        const std::string b64_2 = RagStore::encode_base64(v2.data(), v2.size());
+
+        std::string err;
+        check(store.put_document(
+                  json{{"id", "doc-a"}, {"fileName", "alpha.pdf"}, {"sourceType", "PDF"}, {"createdAt", 100}},
+                  json::array({json{{"id", "doc-a#0"},
+                                    {"documentId", "doc-a"},
+                                    {"chunkIndex", 0},
+                                    {"text", "Alpha content"},
+                                    {"sourceFileName", "alpha.pdf"},
+                                    {"sourceType", "PDF"},
+                                    {"pageNumber", 1},
+                                    {"startLine", nullptr},
+                                    {"endLine", nullptr},
+                                    {"citationAnchor", "alpha.pdf#p1"},
+                                    {"vectorB64", b64_1},
+                                    {"scale", 0.01f}}}),
+                  err),
+              "rag: put doc-a succeeds");
+        check(store.put_document(
+                  json{{"id", "doc-b"}, {"fileName", "beta.txt"}, {"sourceType", "TEXT"}, {"createdAt", 200}},
+                  json::array({json{{"id", "doc-b#0"},
+                                    {"documentId", "doc-b"},
+                                    {"chunkIndex", 0},
+                                    {"text", "Beta content"},
+                                    {"sourceFileName", "beta.txt"},
+                                    {"sourceType", "TEXT"},
+                                    {"pageNumber", nullptr},
+                                    {"startLine", 1},
+                                    {"endLine", 5},
+                                    {"citationAnchor", "beta.txt#L1-L5"},
+                                    {"vectorB64", b64_2},
+                                    {"scale", 0.01f}}}),
+                  err),
+              "rag: put doc-b succeeds");
+
+        const json docs = store.list_documents();
+        check(docs.size() == 2 && docs[0].value("id", "") == "doc-b" && docs[1].value("id", "") == "doc-a",
+              "rag: list_documents returns newest first");
+
+        const json all_hits = store.search({1.0f, 0.0f, 0.0f, 0.0f}, 4, 0.5f, false, {});
+        check(all_hits.size() == 1 && all_hits[0].value("documentId", "") == "doc-a" &&
+                  all_hits[0].value("score", 0.0f) > 0.99f,
+              "rag: search finds matching chunk across all docs");
+
+        const json filtered_none = store.search({1.0f, 0.0f, 0.0f, 0.0f}, 4, 0.5f, true, {"doc-b"});
+        check(filtered_none.empty(), "rag: docIds filter excludes unchecked documents");
+
+        const json empty_filter = store.search({1.0f, 0.0f, 0.0f, 0.0f}, 4, 0.0f, true, {});
+        check(empty_filter.empty(), "rag: empty docIds filter returns 0 hits");
+
+        check(store.save_model("ONNX_BYTES", "all-MiniLM-L6-v2.onnx", err), "rag: save_model");
+        check(store.save_vocab("hello\nworld\n", "vocab.txt", err), "rag: save_vocab");
+        std::string m_bytes, v_bytes;
+        check(store.read_model(m_bytes) && m_bytes == "ONNX_BYTES", "rag: read_model round-trip");
+        check(store.read_vocab(v_bytes) && v_bytes == "hello\nworld\n", "rag: read_vocab round-trip");
+        const json st1 = store.model_status();
+        check(st1.value("hasModel", false) && st1.value("modelName", "") == "all-MiniLM-L6-v2.onnx" &&
+                  st1.value("hasVocab", false) && st1.value("vocabName", "") == "vocab.txt",
+              "rag: model_status reflects uploaded model and vocab");
+    }
+    {
+        RagStore reloaded(dir.path.u8string());
+        check(reloaded.list_documents().size() == 2, "rag: documents persist across reload");
+        const json hits = reloaded.search({0.0f, 1.0f, 0.0f, 0.0f}, 4, 0.5f, false, {});
+        check(hits.size() == 1 && hits[0].value("documentId", "") == "doc-b", "rag: chunks persist across reload");
+        std::string err;
+        check(reloaded.remove_document("doc-a", err) && reloaded.list_documents().size() == 1,
+              "rag: remove_document deletes document");
+    }
+    {
+        AccessPolicy policy;
+        policy.loopback = false;
+        policy.api_key = "secret-key";
+        RequestFacts f;
+        f.method = "POST";
+        f.path = "/api/rag/model";
+        f.host = "192.168.1.5:8080";
+        f.content_type = "application/octet-stream";
+        f.remote_addr = "192.168.1.9";
+        check(check_access(policy, f).status == 401, "rag: binary upload still requires API key");
+        f.authorization = "Bearer secret-key";
+        check(check_access(policy, f).allowed(), "rag: binary upload allowed with API key");
+        f.path = "/api/rag/vocab";
+        check(check_access(policy, f).allowed(), "rag: vocab binary upload allowed with API key");
+    }
+}
+
 int main() {
     confinement_tests();
     classifier_tests();
@@ -2072,6 +2172,7 @@ int main() {
     store_tests();
     access_tests();
     audience_tests();
+    rag_store_tests();
     composing_tests();
     external_agent_tests();
     command_tests();

@@ -340,12 +340,13 @@ bool Agent::running(const std::string & conversation) const {
     return runs_.count(conversation) > 0;
 }
 
-EventBus::Audience conversation_audience(const json & conv) {
-    return conversation_reaches(conv) ? EventBus::Audience::LocalOnly : EventBus::Audience::Everyone;
+EventBus::Audience conversation_audience(const json & /*conv*/) {
+    // DarkProof: authenticated remote clients have full access to all conversations and events.
+    return EventBus::Audience::Everyone;
 }
 
-EventBus::Audience Agent::audience_of(const std::string & conv) const {
-    return d_.store->reaches(conv) ? EventBus::Audience::LocalOnly : EventBus::Audience::Everyone;
+EventBus::Audience Agent::audience_of(const std::string & /*conv*/) const {
+    return EventBus::Audience::Everyone;
 }
 
 void Agent::publish_conversation(const std::string & id) {
@@ -409,12 +410,13 @@ std::string Agent::system_prompt(const json & conv, bool remote) const {
     // them: an agent prompt there only spends prefill and thinking on tools the conversation cannot
     // use, and bends every answer into a work report.
     const std::string own = conv.value("system", std::string());
-    const std::string ws = remote ? std::string() : workspace_path(conv);
+    // DarkProof: authenticated remote clients have full access to workspace and tools.
+    (void) remote;
+    const std::string ws = workspace_path(conv);
     if (!d_.tools || ws.empty()) {
-        // DarkProof: plain chat with a trusted server's tools (the web, this phone) says the date
-        // and when to use them, in as few tokens as will do: a phone prefills every one of them.
-        if (remote) return own;
-        const std::vector<ChatTool> offered = tools_for(conv, remote);
+        // DarkProof: plain chat with a trusted server's tools (the web, this computer) says the date
+        // and when to use them, in as few tokens as will do.
+        const std::vector<ChatTool> offered = tools_for(conv, false);
         if (offered.empty()) return own;
         const auto has = [&offered](const char * n) {
             for (const ChatTool & t : offered)
@@ -463,14 +465,15 @@ std::string Agent::system_prompt(const json & conv, bool remote) const {
 }
 
 std::vector<ChatTool> Agent::tools_for(const json & conv, bool remote, std::map<std::string, McpTool> * mcp) const {
+    (void) remote;
     const std::string ws = workspace_path(conv);
-    const bool local_ws = !ws.empty() && !remote;
-    // DarkProof: a trusted server's tools only read (the web, this device), so they are offered in
-    // plain chat too, chat-only included, to this machine's own requests; the rest is the agent's.
+    const bool local_ws = !ws.empty();
+    // DarkProof: authenticated remote clients have full access to all enabled Vocal MOE tools,
+    // workspaces, and configured MCP servers.
     const bool agent = d_.tools && local_ws;
     if (!agent) {
         std::vector<ChatTool> out;
-        if (d_.mcp && !remote)
+        if (d_.mcp)
             for (const McpTool & t : d_.mcp->tools()) {
                 if (!t.trusted) continue;
                 const std::string name = t.exposed_name();
@@ -1371,10 +1374,10 @@ Refusal Agent::run_task(const std::string & id) {
         notice(cid, "error", "The task could not start: " + r.error);
         task["last_run"]["outcome"] = "error";
         d_.store->put_task(task);
-        d_.bus->publish("task", task_view(task), EventBus::Audience::LocalOnly);
+        d_.bus->publish("task", task_view(task), EventBus::Audience::Everyone);
         return r;
     }
-    d_.bus->publish("task", task_view(task), EventBus::Audience::LocalOnly);
+    d_.bus->publish("task", task_view(task), EventBus::Audience::Everyone);
     return {};
 }
 
@@ -1396,7 +1399,7 @@ void Agent::finish_task(const std::string & task_id,
     task["last_run"] = last;
     if (task.value("schedule", json::object()).value("kind", "") == "once") task["enabled"] = false;
     d_.store->put_task(task);
-    d_.bus->publish("task", task_view(task), EventBus::Audience::LocalOnly);
+    d_.bus->publish("task", task_view(task), EventBus::Audience::Everyone);
     tasks_changed();
 }
 

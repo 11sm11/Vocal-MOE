@@ -1,6 +1,7 @@
 <script lang="ts">
-  // Settings -> Documents: on-device RAG embedding model import (model.onnx + vocab.txt)
-  // and PDF / plain-text document indexing & removal.
+  // Settings -> Documents: host-shared RAG embedding model import (model.onnx + vocab.txt),
+  // PDF / plain-text document indexing & removal, and a collapsible dropdown checklist with
+  // Select all / Select none and per-document checkboxes.
   import Icon from '../Icon.svelte';
   import { rag } from '../../stores/rag.svelte';
   import { t, tp } from '../../lib/text';
@@ -10,6 +11,7 @@
   let docInput: HTMLInputElement | undefined = $state();
   let feedback = $state('');
   let feedbackIsError = $state(false);
+  let dropdownOpen = $state(false);
 
   $effect(() => {
     void rag.init();
@@ -59,7 +61,12 @@
 
 <section class="section" aria-labelledby="documents-title">
   <h2 id="documents-title">{t('settings.documents')}</h2>
-  <p class="muted small lead">{t('settings.documents.help')}</p>
+  <p class="muted small lead">
+    {t('settings.documents.help')}
+    {#if rag.serverSynced}
+      <span class="sync-note"> · {t('settings.documents.synced')}</span>
+    {/if}
+  </p>
 
   <input
     bind:this={modelInput}
@@ -127,6 +134,23 @@
     </button>
   </div>
 
+  {#if rag.documents.length > 0}
+    <div class="setting">
+      <label class="what" for="docs-include-switch">
+        <span class="label">{t('settings.documents.includeInChat')}</span>
+        <span class="muted small">{t('settings.documents.includeInChat.help')}</span>
+      </label>
+      <input
+        id="docs-include-switch"
+        type="checkbox"
+        class="switch"
+        role="switch"
+        checked={rag.includeDocuments}
+        onchange={(e) => rag.setIncludeDocuments(e.currentTarget.checked)}
+      />
+    </div>
+  {/if}
+
   {#if feedback}
     <p class="small feedback" class:err={feedbackIsError} role={feedbackIsError ? 'alert' : 'status'}>{feedback}</p>
   {/if}
@@ -135,20 +159,59 @@
   {/if}
 
   {#if rag.documents.length > 0}
-    <ul class="doc-list" aria-label={t('settings.documents.library')}>
-      {#each rag.documents as doc (doc.id)}
-        <li class="doc-row">
+    <div class="doc-dropdown">
+      <button
+        type="button"
+        class="doc-dropdown-trigger"
+        aria-expanded={dropdownOpen}
+        aria-controls="settings-doc-picker"
+        onclick={() => (dropdownOpen = !dropdownOpen)}
+      >
+        <span class="trigger-left">
           <Icon name="file" size={15} />
-          <div class="doc-meta">
-            <span class="doc-name" title={doc.fileName}>{doc.fileName}</span>
-            <span class="muted small">{tp('settings.documents.chunks', doc.chunkCount)}</span>
+          <span class="trigger-label">{t('settings.documents.selectDocs')}</span>
+          <span class="trigger-summary">{rag.selectionSummary}</span>
+        </span>
+        <span class="chevron" class:open={dropdownOpen}><Icon name="chevronDown" size={15} /></span>
+      </button>
+
+      {#if dropdownOpen}
+        <div id="settings-doc-picker" class="doc-dropdown-panel">
+          <div class="doc-picker-bar">
+            <div class="doc-picker-actions">
+              <button type="button" class="ghost small" onclick={() => rag.selectAllDocuments()}>
+                {t('settings.documents.selectAll')}
+              </button>
+              <button type="button" class="ghost small" onclick={() => rag.selectNoDocuments()}>
+                {t('settings.documents.selectNone')}
+              </button>
+            </div>
+            <span class="muted small">{rag.selectionSummary}</span>
           </div>
-          <button type="button" class="ghost small" onclick={() => void rag.removeDocument(doc.id)}>
-            <Icon name="trash" size={14} />{t('action.remove')}
-          </button>
-        </li>
-      {/each}
-    </ul>
+
+          <ul class="doc-list" aria-label={t('settings.documents.library')}>
+            {#each rag.documents as doc (doc.id)}
+              <li class="doc-row">
+                <label class="doc-check">
+                  <input
+                    type="checkbox"
+                    checked={rag.selectedDocIds.has(doc.id)}
+                    onchange={() => rag.toggleDocument(doc.id)}
+                  />
+                  <div class="doc-meta">
+                    <span class="doc-name" title={doc.fileName}>{doc.fileName}</span>
+                    <span class="muted small">{tp('settings.documents.chunks', doc.chunkCount)}</span>
+                  </div>
+                </label>
+                <button type="button" class="ghost small" onclick={() => void rag.removeDocument(doc.id)}>
+                  <Icon name="trash" size={14} />{t('action.remove')}
+                </button>
+              </li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
+    </div>
   {/if}
 </section>
 
@@ -159,6 +222,9 @@
   }
   .lead {
     margin: 0 0 var(--s3);
+  }
+  .sync-note {
+    color: var(--accent-ink);
   }
   .actions {
     display: flex;
@@ -172,22 +238,94 @@
   .feedback.err {
     color: var(--danger);
   }
-  .doc-list {
-    list-style: none;
-    margin: var(--s3) 0 0;
-    padding: 0;
+  .doc-dropdown {
+    margin-top: var(--s3);
+    border: var(--edge) solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    overflow: hidden;
+  }
+  .doc-dropdown-trigger {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s2);
+    padding: var(--s2) var(--s3);
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    text-align: left;
+  }
+  .doc-dropdown-trigger:hover {
+    background: var(--surface-hover, rgba(0, 0, 0, 0.03));
+  }
+  .trigger-left {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .trigger-label {
+    font-weight: 500;
+  }
+  .trigger-summary {
+    color: var(--accent-ink);
+    font-size: var(--fs-sm);
+    font-weight: 550;
+  }
+  .chevron {
+    display: inline-flex;
+    transition: transform 0.15s ease;
+  }
+  .chevron.open {
+    transform: rotate(180deg);
+  }
+  .doc-dropdown-panel {
+    border-top: var(--edge) solid var(--line);
+    padding: var(--s2) var(--s3) var(--s3);
     display: flex;
     flex-direction: column;
     gap: var(--s2);
+  }
+  .doc-picker-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--s2);
+  }
+  .doc-picker-actions {
+    display: flex;
+    gap: var(--s1);
+  }
+  .doc-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s1);
+    max-height: 18rem;
+    overflow-y: auto;
   }
   .doc-row {
     display: flex;
     align-items: center;
     gap: var(--s2);
-    padding: var(--s2) var(--s3);
+    padding: var(--s1) var(--s2);
     border: var(--edge) solid var(--line);
     border-radius: var(--radius-sm);
-    background: var(--surface);
+    background: var(--bg);
+  }
+  .doc-check {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    cursor: pointer;
   }
   .doc-meta {
     flex: 1 1 auto;

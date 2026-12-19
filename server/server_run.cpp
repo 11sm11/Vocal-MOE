@@ -138,11 +138,8 @@ void register_guards(httplib::Server & svr, const Options & o) {
         f.x_api_key = req.get_header_value("X-Api-Key");
         f.remote_addr = req.remote_addr;
         AccessDecision d = check_access(policy, f);
-        // What reaches this computer's files, processes or keys answers to this computer only, key
-        // or no key (docs/agent.md). A route that depends on its conversation checks in its handler.
-        if (d.allowed() && agent_route_locality(req.path) == Locality::Always && !is_loopback_peer(req.remote_addr))
-            d = {403, "only a client on this computer may do this: it reaches this computer's files, processes or keys",
-                 k_local_only_code};
+        // DarkProof: authenticated remote clients (subject to check_access API key / origin rules)
+        // have full access to workspaces, tools, skills, tasks, providers, and approvals.
         if (d.allowed()) return httplib::Server::HandlerResponse::Unhandled;
         if (d.status == 401) res.set_header("WWW-Authenticate", "Bearer realm=\"bmoe-server\"");
         send_path_error(req.path, res, d.status, d.error, d.code);
@@ -466,6 +463,7 @@ int wire_app(App & app, const Options & o, const StartPaths & paths, bool load_b
     // What Connect wrote, and what each key held before, is kept beside the server's other data.
     app.connections =
         std::make_unique<Connections>(app.agent_routes.clients, (fs::u8path(data_dir) / "connections.json").u8string());
+    app.rag = std::make_unique<RagStore>((fs::u8path(data_dir) / "rag").u8string());
     app.agent_routes.connections = app.connections.get();
     app.agent_routes.configured_ctx = [&app] { return app.store.config().n_ctx; };
     // A model loaded: it joins the recent models (a load that failed or was stopped never does), and
@@ -604,6 +602,7 @@ int run(int argc, char ** argv, const Embedding & embedding) {
     register_model_routes(svr, app);
     register_plan_routes(svr, app);
     register_metrics_routes(svr, app);
+    register_rag_routes(svr, app);
     register_llama_routes(svr, app);
     register_agent_routes(svr, app.agent_routes);
     mount_ui(svr, paths.ui_dir);

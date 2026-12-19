@@ -228,9 +228,9 @@ std::string Agent::run_external(Run & run, const std::string & conv_id) {
     json conv;
     if (!d_.store->conversation(conv_id, conv)) return "";
     const std::string ws = workspace_path(conv);
-    if (ws.empty() || run.remote || !d_.tools || !d_.can_run_commands) {
+    if (ws.empty() || !d_.tools || !d_.can_run_commands) {
         notice(conv_id, "error",
-               "This conversation's agent is another program: it needs a folder, and runs on this computer only.");
+               "This conversation's agent is another program: it needs a folder and command execution.");
         run.failed = true;
         return "";
     }

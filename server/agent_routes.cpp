@@ -59,9 +59,10 @@ bool valid_mode(const std::string & m) {
     return m == "ask" || m == "read_only" || m == "full";
 }
 
-// A conversation that reaches this computer (conversation_reaches) answers to a local client only.
-bool hidden_from(const httplib::Request & req, const json & conv) {
-    return conversation_reaches(conv) && !local(req);
+// DarkProof: authenticated remote clients have full access to all conversations (workspaces,
+// providers, and tools).
+bool hidden_from(const httplib::Request & /*req*/, const json & /*conv*/) {
+    return false;
 }
 
 // `route` names the engine or a saved provider and one of its models. "" when it does.
@@ -210,21 +211,14 @@ bool read_task(const json & body, const AgentStore & store, const Agent & agent,
 
 // What the agent offers, its conversations and their runs.
 void register_conversation_routes(httplib::Server & svr, const AgentRouteDeps & d) {
-    // The MCP servers reach this computer's programs: listed to a local client only.
-    svr.Get("/api/agent", [&d](const httplib::Request & req, httplib::Response & res) {
-        send_json(res, d.agent->capabilities(local(req)));
+    // DarkProof: authenticated remote clients see the full agent & MCP capabilities.
+    svr.Get("/api/agent", [&d](const httplib::Request & /*req*/, httplib::Response & res) {
+        send_json(res, d.agent->capabilities(true));
     });
 
     // ---- conversations ----
-    svr.Get("/api/conversations", [&d](const httplib::Request & req, httplib::Response & res) {
-        json list = d.agent->list_conversations();
-        if (!local(req)) {
-            json shown = json::array();
-            for (const json & c : list)
-                if (!conversation_reaches(c)) shown.push_back(c);
-            list = std::move(shown);
-        }
-        send_json(res, list);
+    svr.Get("/api/conversations", [&d](const httplib::Request & /*req*/, httplib::Response & res) {
+        send_json(res, d.agent->list_conversations());
     });
     svr.Post("/api/conversations", [&d](const httplib::Request & req, httplib::Response & res) {
         json body;
@@ -233,7 +227,6 @@ void register_conversation_routes(httplib::Server & svr, const AgentRouteDeps & 
         std::string err;
         if (!read_conversation_fields(body, *d.store, *d.agent, fields, err))
             return send_error(res, 400, err, "invalid_request");
-        if (!local(req) && network_may_not_set(fields)) return refuse_remote(res);
         if (fields.value("agent", std::string(agent::k_builtin_agent)) != agent::k_builtin_agent &&
             !fields.value("workspace", json(nullptr)).is_string())
             return send_error(res, 400, "another agent works in a folder: pick a workspace for it", "invalid_request");
@@ -296,11 +289,6 @@ void register_conversation_routes(httplib::Server & svr, const AgentRouteDeps & 
         std::string err;
         if (!read_conversation_fields(body, *d.store, *d.agent, fields, err))
             return send_error(res, 400, err, "invalid_request");
-        if (!local(req)) {
-            json before;
-            if (!d.store->conversation(id, before)) return send_error(res, 404, "no such conversation", "not_found");
-            if (hidden_from(req, before) || network_may_not_set(fields)) return refuse_remote(res);
-        }
         // The mode may change while a run goes (a person allows everything while a card waits); what
         // the run works in and with may not.
         if ((fields.contains("workspace") || fields.contains("route") || fields.contains("system")) &&
@@ -403,7 +391,6 @@ void register_conversation_routes(httplib::Server & svr, const AgentRouteDeps & 
         json conv;
         if (!d.store->conversation(req.matches[1].str(), conv))
             return send_error(res, 404, "no such conversation", "not_found");
-        if (!local(req)) return refuse_remote(res);
         json w;
         if (!conv.value("workspace", json(nullptr)).is_string() ||
             !d.store->workspace(conv["workspace"].get<std::string>(), w))
@@ -537,7 +524,7 @@ void register_schedule_routes(httplib::Server & svr, const AgentRouteDeps & d) {
         d.store->put_task(task);
         d.agent->tasks_changed();
         const json view = d.agent->task_view(task);
-        d.bus->publish("task", view, EventBus::Audience::LocalOnly);
+        d.bus->publish("task", view, EventBus::Audience::Everyone);
         send_json(res, view);
     };
     svr.Post("/api/tasks", [&d, put_task](const httplib::Request & req, httplib::Response & res) {

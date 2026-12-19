@@ -160,6 +160,7 @@ class AgentStore {
     decisions.clear();
     this.currentError = '';
     this.ragStatus = '';
+    rag.setIncludeDocuments(false);
     this.clearError();
     // A system prompt is the conversation's own: a new one starts without, as llama.cpp's web UI does.
     this.draft = { ...this.draft, system: '', ...draft };
@@ -237,9 +238,9 @@ class AgentStore {
     this.ragStatus = '';
     try {
       let promptToSend = body;
-      if (body) {
+      if (body && rag.includeDocuments) {
         await rag.init();
-        if (rag.isReady && rag.hasDocuments) {
+        if (rag.isReady && rag.selectedCount > 0) {
           const retrieved = await rag.retrieveForPrompt(body, 4, (s) => {
             this.ragStatus = s;
           });

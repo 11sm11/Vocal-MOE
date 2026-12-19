@@ -136,7 +136,7 @@ if(WIN32)
         add_custom_command(OUTPUT ${BMOE_TS_OBJ}
             COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/quickjs-clang
             COMMAND "${BMOE_CLANG_CL}" /nologo /c /TP /std:c++17 /EHsc /O2 /MD /W4 -utf-8
-                    -DBMOE_VERSION="\"${PROJECT_VERSION}\""
+                    -DBMOE_VERSION=\"${PROJECT_VERSION}\"
                     /I${CMAKE_CURRENT_SOURCE_DIR} /I${CMAKE_SOURCE_DIR}/core/include /I${CMAKE_SOURCE_DIR}/server
                     /I${CMAKE_SOURCE_DIR}/frontend /I${CMAKE_SOURCE_DIR}/third_party/llama.cpp/vendor
                     /I${CMAKE_SOURCE_DIR}/third_party/webview/core/include /I${BMOE_WV2}

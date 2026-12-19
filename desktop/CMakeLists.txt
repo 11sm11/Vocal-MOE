@@ -81,6 +81,8 @@ set_property(TARGET webview_core_headers PROPERTY INTERFACE_SYSTEM_INCLUDE_DIREC
 # Custom tools run in QuickJS (third_party/quickjs, MIT).
 set(BMOE_DESKTOP_TOOLS_SOURCES "")
 if(WIN32)
+    # The top-level project enables only CXX; QuickJS is C.
+    enable_language(C)
     set(BMOE_QJS ${CMAKE_SOURCE_DIR}/third_party/quickjs)
     add_library(bmoe_quickjs STATIC ${BMOE_QJS}/quickjs.c ${BMOE_QJS}/dtoa.c ${BMOE_QJS}/libregexp.c
                                    ${BMOE_QJS}/libunicode.c ${BMOE_QJS}/cutils.c)

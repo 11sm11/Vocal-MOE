@@ -103,9 +103,9 @@ if(WIN32)
             add_custom_command(OUTPUT ${obj}
                 COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/quickjs-clang
                 COMMAND "${BMOE_CLANG_CL}" /nologo /c /O2 /MD /w -DCONFIG_VERSION=\"2025-09-13\" -D_CRT_SECURE_NO_WARNINGS
-                        -DWIN32_LEAN_AND_MEAN -DNOMINMAX -I"${BMOE_QJS}" -I"${BMOE_QJS}/win32-compat"
+                        -DWIN32_LEAN_AND_MEAN -DNOMINMAX /I${BMOE_QJS} /I${BMOE_QJS}/win32-compat /FI${BMOE_QJS}/win32-compat/win32-compat.h
                         "${BMOE_QJS}/${src}.c" /Fo${obj}
-                DEPENDS ${BMOE_QJS}/${src}.c ${BMOE_QJS}/win32-compat/sys/time.h
+                DEPENDS ${BMOE_QJS}/${src}.c ${BMOE_QJS}/win32-compat/sys/time.h ${BMOE_QJS}/win32-compat/win32-compat.h
                 COMMENT "clang-cl ${src}.c"
                 VERBATIM)
             list(APPEND BMOE_QJS_OBJS ${obj})

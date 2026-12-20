@@ -1,0 +1,30 @@
+{
+  "name": "weather",
+  "description": "Current weather and a daily forecast (up to 7 days) for a place name or coordinates, from Open-Meteo. Temperatures in Fahrenheit, wind in mph.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "place": {
+        "type": "string",
+        "description": "City or place name"
+      },
+      "latitude": {
+        "type": "number",
+        "description": "Instead of a place (get_location gives it)"
+      },
+      "longitude": {
+        "type": "number",
+        "description": "Instead of a place"
+      },
+      "days": {
+        "type": "integer",
+        "description": "Forecast days, 1 to 7 (default 3)"
+      }
+    }
+  },
+  "hosts": [
+    "open-meteo.com"
+  ],
+  "code": "var SKY = {0:'clear',1:'mainly clear',2:'partly cloudy',3:'overcast',45:'fog',48:'rime fog',51:'light drizzle',\n  53:'drizzle',55:'dense drizzle',56:'freezing drizzle',57:'freezing drizzle',61:'light rain',63:'rain',65:'heavy rain',\n  66:'freezing rain',67:'freezing rain',71:'light snow',73:'snow',75:'heavy snow',77:'snow grains',80:'light showers',\n  81:'showers',82:'violent showers',85:'snow showers',86:'heavy snow showers',95:'thunderstorm',96:'thunderstorm with hail',\n  99:'thunderstorm with heavy hail'};\nfunction run(args) {\n  var lat = args.latitude, lon = args.longitude, place = args.place;\n  if ((lat === undefined || lon === undefined) && place) {\n    var g = http.get('https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&name=' + encodeURIComponent(place));\n    var found = JSON.parse(g.body).results;\n    if (!found || !found.length) return 'Error: no place called ' + place;\n    lat = found[0].latitude; lon = found[0].longitude;\n    place = found[0].name + (found[0].country ? ', ' + found[0].country : '');\n  }\n  if (lat === undefined || lon === undefined) return 'Error: give a place, or latitude and longitude';\n  var days = Math.max(1, Math.min(7, args.days || 3));\n  var r = http.get('https://api.open-meteo.com/v1/forecast?latitude=' + lat + '&longitude=' + lon +\n    '&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m' +\n    '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max' +\n    '&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=' + days);\n  if (!r.ok) return 'Error: HTTP ' + r.status;\n  var d = JSON.parse(r.body), c = d.current;\n  var out = { place: place || (lat + ', ' + lon), timezone: d.timezone,\n    now: { time: c.time, temperature_f: c.temperature_2m, feels_like_f: c.apparent_temperature,\n           humidity_pct: c.relative_humidity_2m, wind_mph: c.wind_speed_10m, sky: SKY[c.weather_code] || ('code ' + c.weather_code) },\n    days: [] };\n  for (var i = 0; i < d.daily.time.length; i++) {\n    out.days.push({ date: d.daily.time[i], min_f: d.daily.temperature_2m_min[i], max_f: d.daily.temperature_2m_max[i],\n      rain_chance_pct: d.daily.precipitation_probability_max[i], sky: SKY[d.daily.weather_code[i]] || '' });\n  }\n  return out;\n}\n",
+  "version": 1
+}

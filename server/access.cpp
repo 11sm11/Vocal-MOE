@@ -307,8 +307,8 @@ const std::vector<std::pair<std::string, std::string>> & security_headers() {
     // nothing: the UI's forms are handled in script and never submitted.
     static const std::vector<std::pair<std::string, std::string>> h = {
         {"Content-Security-Policy",
-         "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
-         "font-src 'self'; connect-src 'self'; media-src 'none'; object-src 'none'; "
+         "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self'; img-src 'self' data:; "
+         "font-src 'self'; connect-src 'self' data: blob:; worker-src 'self' blob:; media-src 'none'; object-src 'none'; "
          "frame-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"},
         {"X-Content-Type-Options", "nosniff"},
         {"Referrer-Policy", "no-referrer"},

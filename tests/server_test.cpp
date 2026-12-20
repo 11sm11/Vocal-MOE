@@ -1705,8 +1705,10 @@ static void access_tests() {
     }();
     check(csp.find("img-src 'self' data:;") != std::string::npos &&
               csp.find("frame-ancestors 'none'") != std::string::npos &&
-              csp.find("script-src 'self';") != std::string::npos && csp.find("unsafe-") == std::string::npos,
-          "the page loads images from itself or data: only, runs no inline script and cannot be framed");
+              csp.find("script-src 'self' 'wasm-unsafe-eval' blob:;") != std::string::npos &&
+              csp.find("worker-src 'self' blob:;") != std::string::npos &&
+              csp.find("'unsafe-inline'") == std::string::npos && csp.find("'unsafe-eval'") == std::string::npos,
+          "the page loads images from itself or data: only, allows wasm only (no inline script or JS eval), and cannot be framed");
     std::set<std::string> names;
     for (const auto & h : security_headers())
         names.insert(h.first);

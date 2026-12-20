@@ -57,7 +57,7 @@ constexpr size_t kMaxBody = 1'000'000;
 constexpr size_t kPageLimit = 3'000'000;
 constexpr int kMaxRedirects = 5;
 constexpr const char * kUserAgent =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36";
 constexpr const char * kCatalogUrl =
     "https://raw.githubusercontent.com/actudoran8-source/DarkProof-Intelligence/refs/heads/darkproof/main/darkproof/tools/index.json";
 constexpr auto kApprovalTimeout = std::chrono::milliseconds(240'000);
@@ -236,6 +236,7 @@ struct Request {
     size_t limit = kPageLimit;
     std::string allow_host;                                  // a private host the person named (their SearXNG)
     std::function<bool(const std::string &)> host_allowed;   // a custom tool's approved hosts
+    bool browser = false;                                    // an HTML page or search: send browser navigation headers
 };
 
 struct Page {
@@ -278,6 +279,19 @@ Page curl_once(const std::string & url, const Request & r, std::string & locatio
         std::ofstream h(req, std::ios::binary);
         for (const auto & [k, v] : r.headers) h << k << ": " << v << "\n";
         if (r.has_body) h << "Content-Type: " << r.content_type << "\n";
+        if (r.browser) {
+            auto has = [&](const char * name) {
+                for (const auto & [k, v] : r.headers) if (lower(k) == name) return true;
+                return false;
+            };
+            const bool from_form = has("referer");
+            if (!has("accept-language")) h << "Accept-Language: en-US,en;q=0.9\n";
+            if (!has("upgrade-insecure-requests")) h << "Upgrade-Insecure-Requests: 1\n";
+            if (!has("sec-fetch-dest")) h << "Sec-Fetch-Dest: document\n";
+            if (!has("sec-fetch-mode")) h << "Sec-Fetch-Mode: navigate\n";
+            if (!has("sec-fetch-site")) h << "Sec-Fetch-Site: " << (from_form ? "same-origin" : "none") << "\n";
+            if (!has("sec-fetch-user")) h << "Sec-Fetch-User: ?1\n";
+        }
     }
     if (r.has_body) {
         std::ofstream b(in, std::ios::binary);
@@ -285,7 +299,7 @@ Page curl_once(const std::string & url, const Request & r, std::string & locatio
     }
     const std::string hdr_arg = "@" + req.string();
     const std::string body_arg = "@" + in.string();
-    std::vector<std::string> args = {"curl", "-sS", "--max-time", "20", "--connect-timeout", "10", "--proto", "=http,https",
+    std::vector<std::string> args = {"curl", "-sS", "--compressed", "--max-time", "20", "--connect-timeout", "10", "--proto", "=http,https",
                                      "-A", kUserAgent,
                                      "-H", "Accept: text/html,application/xhtml+xml,application/json;q=0.9,text/plain;q=0.8,*/*;q=0.5",
                                      "-H", hdr_arg, "-D", hdr.string(), "-o", out.string(), "-w", "%{http_code}"};
@@ -579,6 +593,371 @@ std::vector<Hit> parse_duckduckgo(const std::string & html) {
     return out;
 }
 
+// ---------------------------------------------------------------- more search engines
+
+// Waits so that search requests are 1-6 random seconds apart.
+void pace_search() {
+    static std::mutex m;
+    static bool any = false;
+    static std::chrono::steady_clock::time_point last;
+    std::lock_guard<std::mutex> lk(m);
+    if (any) {
+        static std::mt19937 rng(std::random_device{}());
+        const auto gap = std::chrono::milliseconds(std::uniform_int_distribution<int>(1000, 6000)(rng));
+        const auto elapsed = std::chrono::steady_clock::now() - last;
+        if (elapsed < gap) std::this_thread::sleep_for(gap - elapsed);
+    }
+    last = std::chrono::steady_clock::now();
+    any = true;
+}
+
+std::string base64url_decode(std::string s) {
+    for (char & c : s) {
+        if (c == '-') c = '+';
+        else if (c == '_') c = '/';
+    }
+    auto val = [](char c) -> int {
+        if (c >= 'A' && c <= 'Z') return c - 'A';
+        if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+        if (c >= '0' && c <= '9') return c - '0' + 52;
+        if (c == '+') return 62;
+        if (c == '/') return 63;
+        return -1;
+    };
+    std::string o;
+    int buf = 0, bits = 0;
+    for (char c : s) {
+        const int v = val(c);
+        if (v < 0) break; // padding or end
+        buf = (buf << 6) | v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            o += (char) ((buf >> bits) & 0xff);
+        }
+    }
+    return o;
+}
+
+// The value of a query parameter in a URL or query string ("" if absent).
+std::string query_param(const std::string & s, const std::string & name) {
+    const size_t q = s.find('?');
+    std::string query = q == std::string::npos ? s : s.substr(q + 1);
+    size_t pos = 0;
+    while (pos <= query.size()) {
+        size_t amp = query.find('&', pos);
+        if (amp == std::string::npos) amp = query.size();
+        const std::string pair = query.substr(pos, amp - pos);
+        if (starts_with(pair, name + "=")) return url_decode(pair.substr(name.size() + 1));
+        pos = amp + 1;
+    }
+    return {};
+}
+
+void add_hit(std::vector<Hit> & out, std::string title, std::string url, std::string snippet) {
+    if (!starts_with(url, "http://") && !starts_with(url, "https://")) return;
+    if (title.empty()) return;
+    if (std::any_of(out.begin(), out.end(), [&](const Hit & h) { return h.url == url; })) return;
+    out.push_back({std::move(title), std::move(url), std::move(snippet)});
+}
+
+// Start of the <a ...> tag that contains position `at`.
+size_t tag_start(const std::string & html, size_t at) {
+    const size_t lt = html.rfind('<', at);
+    return lt == std::string::npos ? at : lt;
+}
+
+std::string attr_value(const std::string & tag, const std::string & name) {
+    const std::regex re("\\s" + name + "\\s*=\\s*(\"[^\"]*\"|'[^']*')", kIC);
+    std::smatch m;
+    if (!std::regex_search(tag, m, re)) return {};
+    const std::string v = m[1].str();
+    return v.substr(1, v.size() - 2);
+}
+
+std::vector<Hit> parse_duckduckgo_lite(const std::string & html) {
+    std::vector<Hit> out;
+    struct M { size_t begin, end; std::string href, text; };
+    std::vector<M> ms;
+    size_t pos = 0;
+    while ((pos = html.find("result-link", pos)) != std::string::npos) {
+        const size_t a = tag_start(html, pos);
+        const size_t gt = html.find('>', pos);
+        if (gt == std::string::npos) break;
+        const size_t close = html.find("</a>", gt);
+        if (close == std::string::npos) break;
+        const std::string tag = html.substr(a, gt - a + 1);
+        pos = close + 4;
+        if (lower(tag.substr(0, 3)) != "<a " && lower(tag.substr(0, 3)) != "<a\t") continue;
+        ms.push_back({a, close + 4, attr_value(tag, "href"), html.substr(gt + 1, close - gt - 1)});
+    }
+    static const std::regex snip_re("class=['\"]result-snippet['\"][^>]*>([\\s\\S]*?)</td>", kIC);
+    for (size_t i = 0; i < ms.size(); ++i) {
+        std::string url = ddg_target(decode_entities(ms[i].href));
+        if (url.empty() || url.find("duckduckgo.com/y.js") != std::string::npos) continue; // an advert
+        if (url.find("duckduckgo.com") != std::string::npos) continue;                    // "more info" and the like
+        const size_t end = i + 1 < ms.size() ? ms[i + 1].begin : html.size();
+        std::string snippet;
+        std::smatch sm;
+        const std::string rest = html.substr(ms[i].end, end - ms[i].end);
+        if (std::regex_search(rest, sm, snip_re)) snippet = inline_text(sm[1].str());
+        add_hit(out, inline_text(ms[i].text), url, snippet);
+    }
+    return out;
+}
+
+std::string bing_target(std::string href) {
+    href = decode_entities(href);
+    if (href.find("bing.com/ck/a") != std::string::npos) {
+        std::string u = query_param(href, "u");
+        if (starts_with(u, "a1")) u = base64url_decode(u.substr(2));
+        return starts_with(u, "http") ? u : std::string();
+    }
+    if (starts_with(href, "/")) return {};
+    return href;
+}
+
+std::vector<Hit> parse_bing(const std::string & html) {
+    std::vector<Hit> out;
+    std::vector<size_t> starts;
+    size_t pos = 0;
+    while ((pos = html.find("<li class=\"b_algo", pos)) != std::string::npos) {
+        starts.push_back(pos);
+        pos += 10;
+    }
+    static const std::regex h2_re("<h2[^>]*>(.*?)</h2>", kIC);
+    static const std::regex p_re("<p[^>]*>(.*?)</p>", kIC);
+    for (size_t i = 0; i < starts.size(); ++i) {
+        size_t end = i + 1 < starts.size() ? starts[i + 1] : html.size();
+        const size_t li_end = html.find("</li>", starts[i]);
+        if (li_end != std::string::npos && li_end < end) end = li_end;
+        const std::string block = html.substr(starts[i], end - starts[i]);
+        std::smatch h;
+        if (!std::regex_search(block, h, h2_re)) continue;
+        const std::string h2 = h[1].str();
+        const size_t a = h2.find("<a");
+        if (a == std::string::npos) continue;
+        const size_t gt = h2.find('>', a);
+        if (gt == std::string::npos) continue;
+        const std::string url = bing_target(attr_value(h2.substr(a, gt - a + 1), "href"));
+        std::string snippet;
+        const std::string rest = block.substr((size_t) (h.position() + h.length()));
+        std::smatch pm;
+        if (std::regex_search(rest, pm, p_re)) snippet = inline_text(pm[1].str());
+        add_hit(out, inline_text(h2), url, snippet);
+    }
+    return out;
+}
+
+std::string yahoo_target(std::string href) {
+    href = decode_entities(href);
+    const size_t ru = href.find("/RU=");
+    if (ru != std::string::npos && href.find(".yahoo.com/") != std::string::npos) {
+        size_t end = href.find("/RK=", ru);
+        if (end == std::string::npos) end = href.find("/RS=", ru);
+        if (end == std::string::npos) end = href.size();
+        const std::string u = url_decode(href.substr(ru + 4, end - ru - 4));
+        return starts_with(u, "http") ? u : std::string();
+    }
+    return href;
+}
+
+std::vector<Hit> parse_yahoo(const std::string & html) {
+    std::vector<Hit> out;
+    static const std::regex div_re("<div\\s+class=\"([^\"]*)\"", kIC);
+    std::vector<size_t> starts;
+    for (auto it = std::sregex_iterator(html.begin(), html.end(), div_re); it != std::sregex_iterator(); ++it) {
+        std::istringstream cs((*it)[1].str());
+        std::string c;
+        while (cs >> c) {
+            if (c == "algo-sr") {
+                starts.push_back((size_t) it->position());
+                break;
+            }
+        }
+    }
+    static const std::regex h3_re("<h3[^>]*>(.*?)</h3>", kIC);
+    static const std::regex p_re("<p[^>]*>(.*?)</p>", kIC);
+    for (size_t i = 0; i < starts.size(); ++i) {
+        const size_t end = i + 1 < starts.size() ? starts[i + 1] : html.size();
+        const std::string block = html.substr(starts[i], end - starts[i]);
+        std::smatch h;
+        if (!std::regex_search(block, h, h3_re)) continue;
+        const size_t a = block.find("<a ");
+        if (a == std::string::npos || a > (size_t) h.position()) continue;
+        const size_t gt = block.find('>', a);
+        if (gt == std::string::npos) continue;
+        const std::string url = yahoo_target(attr_value(block.substr(a, gt - a + 1), "href"));
+        if (url.find(".yahoo.com/") != std::string::npos && url.find("/RU=") == std::string::npos &&
+            url.find("search.yahoo.com") != std::string::npos)
+            continue;
+        std::string snippet;
+        const std::string rest = block.substr((size_t) (h.position() + h.length()));
+        std::smatch pm;
+        if (std::regex_search(rest, pm, p_re)) snippet = inline_text(pm[1].str());
+        add_hit(out, inline_text(h[1].str()), url, snippet);
+    }
+    return out;
+}
+
+// Reads a JSON string literal starting at the opening quote.
+std::string json_string_at(const std::string & s, size_t quote) {
+    std::string o;
+    for (size_t i = quote + 1; i < s.size(); ++i) {
+        const char c = s[i];
+        if (c == '"') break;
+        if (c == '\\' && i + 1 < s.size()) {
+            const char e = s[++i];
+            if (e == 'u' && i + 4 < s.size()) {
+                try {
+                    o += utf8_cp((unsigned) std::stoul(s.substr(i + 1, 4), nullptr, 16));
+                } catch (...) {
+                }
+                i += 4;
+            } else if (e == 'n' || e == 't' || e == 'r') {
+                o += ' ';
+            } else if (e == '/') {
+                o += '/';
+            } else {
+                o += e;
+            }
+        } else {
+            o += c;
+        }
+    }
+    return o;
+}
+
+std::vector<Hit> parse_startpage(const std::string & html) {
+    std::vector<Hit> out;
+    // The results page carries them as JSON: {"clickUrl":"...","title":"...","description":"..."}.
+    size_t pos = 0;
+    while ((pos = html.find("\"clickUrl\":\"", pos)) != std::string::npos) {
+        const size_t q = pos + 11;
+        const std::string url = json_string_at(html, q);
+        const size_t obj_end = html.find("\"clickUrl\":\"", q + 1);
+        const size_t limit = obj_end == std::string::npos ? html.size() : obj_end;
+        auto field = [&](const char * key) {
+            const size_t k = html.find(key, q);
+            if (k == std::string::npos || k >= limit) return std::string();
+            return json_string_at(html, k + std::string(key).size() - 1);
+        };
+        add_hit(out, inline_text(field("\"title\":\"")), url, inline_text(field("\"description\":\"")));
+        pos = q + 1;
+    }
+    if (!out.empty()) return out;
+    // Older HTML layout.
+    static const std::regex link_re("<a[^>]+class=\"[^\"]*result-link[^\"]*\"[^>]*>", kIC);
+    std::vector<std::pair<size_t, size_t>> ms; // tag start, tag end
+    std::vector<std::string> hrefs;
+    for (auto it = std::sregex_iterator(html.begin(), html.end(), link_re); it != std::sregex_iterator(); ++it) {
+        ms.push_back({(size_t) it->position(), (size_t) (it->position() + it->length())});
+        hrefs.push_back(attr_value(it->str(), "href"));
+    }
+    static const std::regex desc_re("class=\"[^\"]*w-gl__description[^\"]*\"[^>]*>(.*?)</p>", kIC);
+    for (size_t i = 0; i < ms.size(); ++i) {
+        const size_t close = html.find("</a>", ms[i].second);
+        if (close == std::string::npos) break;
+        const size_t end = i + 1 < ms.size() ? ms[i + 1].first : html.size();
+        std::string snippet;
+        std::smatch dm;
+        const std::string rest = html.substr(close, end > close ? end - close : 0);
+        if (std::regex_search(rest, dm, desc_re)) snippet = inline_text(dm[1].str());
+        add_hit(out, inline_text(html.substr(ms[i].second, close - ms[i].second)), decode_entities(hrefs[i]), snippet);
+    }
+    return out;
+}
+
+std::vector<Hit> parse_brave_web(const std::string & html) {
+    std::vector<Hit> out;
+    std::vector<size_t> starts;
+    size_t pos = 0;
+    while ((pos = html.find("data-type=\"web\"", pos)) != std::string::npos) {
+        const size_t d = tag_start(html, pos);
+        starts.push_back(d);
+        pos += 5;
+    }
+    static const std::regex title_re("class=\"[^\"]*(?:search-snippet-title|title)[^\"]*\"[^>]*>(.*?)</", kIC);
+    static const std::regex desc_re("class=\"[^\"]*(?:snippet-description|generic-snippet)[^\"]*\"[^>]*>(.*?)</(?:div|p)>", kIC);
+    for (size_t i = 0; i < starts.size(); ++i) {
+        const size_t end = i + 1 < starts.size() ? starts[i + 1] : html.size();
+        const std::string block = html.substr(starts[i], end - starts[i]);
+        const size_t gt = block.find('>');
+        if (gt == std::string::npos) continue;
+        std::string url;
+        const size_t a = block.find("<a ");
+        if (a != std::string::npos) {
+            const size_t agt = block.find('>', a);
+            if (agt != std::string::npos) url = decode_entities(attr_value(block.substr(a, agt - a + 1), "href"));
+        }
+        if (url.empty()) url = decode_entities(attr_value(block.substr(0, gt + 1), "href"));
+        std::smatch tm;
+        std::string title;
+        if (std::regex_search(block, tm, title_re)) title = inline_text(tm[1].str());
+        std::string snippet;
+        std::smatch dm;
+        if (std::regex_search(block, dm, desc_re)) snippet = inline_text(dm[1].str());
+        add_hit(out, title, url, snippet);
+    }
+    return out;
+}
+
+std::string google_target(std::string href) {
+    href = decode_entities(href);
+    if (starts_with(href, "/url?") || href.find("google.com/url?") != std::string::npos) {
+        std::string u = query_param(href, "q");
+        if (u.empty()) u = query_param(href, "url");
+        return starts_with(u, "http") ? u : std::string();
+    }
+    if (!starts_with(href, "http")) return {};
+    if (href.find("://www.google.") != std::string::npos || href.find("://google.") != std::string::npos ||
+        href.find("accounts.google.") != std::string::npos || href.find("support.google.") != std::string::npos ||
+        href.find("webcache.googleusercontent.") != std::string::npos)
+        return {};
+    return href;
+}
+
+std::vector<Hit> parse_google(const std::string & html) {
+    std::vector<Hit> out;
+    static const std::regex a_re("<a\\s[^>]*href=\"([^\"]+)\"[^>]*>", kIC);
+    struct M { size_t begin, end; std::string href, title; };
+    std::vector<M> ms;
+    for (auto it = std::sregex_iterator(html.begin(), html.end(), a_re); it != std::sregex_iterator(); ++it) {
+        const size_t b = (size_t) it->position();
+        const size_t e = b + (size_t) it->length();
+        const size_t close = html.find("</a>", e);
+        if (close == std::string::npos) break;
+        const std::string inner = html.substr(e, close - e);
+        std::string title;
+        const size_t h3 = inner.find("<h3");
+        if (h3 != std::string::npos) {
+            const size_t gt = inner.find('>', h3);
+            const size_t h3e = inner.find("</h3>", h3);
+            if (gt != std::string::npos && h3e != std::string::npos && h3e > gt) title = inline_text(inner.substr(gt + 1, h3e - gt - 1));
+        } else {
+            // Mobile layout: the title is in a div/span inside the link.
+            static const std::regex role_re("role=\"link\"", kIC);
+            std::smatch rm;
+            const std::string tag = it->str();
+            if (std::regex_search(tag, rm, role_re)) title = inline_text(inner);
+        }
+        if (title.empty()) continue;
+        ms.push_back({b, close + 4, (*it)[1].str(), title});
+    }
+    for (size_t i = 0; i < ms.size(); ++i) {
+        const std::string url = google_target(ms[i].href);
+        if (url.empty()) continue;
+        const size_t end = i + 1 < ms.size() ? ms[i + 1].begin : html.size();
+        std::string snippet;
+        if (end > ms[i].end) {
+            snippet = inline_text(html.substr(ms[i].end, std::min(end, ms[i].end + 3000) - ms[i].end));
+            // Drop leading bits of the displayed URL line is not needed; keep it short.
+        }
+        add_hit(out, ms[i].title, url, snippet);
+    }
+    return out;
+}
+
 std::string json_str(const json & o, const char * k) {
     return o.contains(k) && o[k].is_string() ? o[k].get<std::string>() : std::string();
 }
@@ -650,11 +1029,88 @@ std::vector<Hit> searx_search(const std::string & q, const std::string & base_in
     return hits_of(j.value("results", json()), "content");
 }
 
+bool blocked(int code) { return code == 202 || code >= 400; }
+
 std::vector<Hit> ddg_search(const std::string & q) {
     Request r;
-    r.url = "https://html.duckduckgo.com/html/?q=" + url_encode(q);
+    r.url = "https://html.duckduckgo.com/html/";
+    r.method = "POST";
+    r.has_body = true;
+    r.content_type = "application/x-www-form-urlencoded";
+    r.body = "q=" + url_encode(q) + "&kl=us-en";
+    r.headers = {{"Referer", "https://html.duckduckgo.com/"}, {"Origin", "https://html.duckduckgo.com"}};
     r.limit = 1'000'000;
-    return parse_duckduckgo(http_request(r).body);
+    r.browser = true;
+    pace_search();
+    std::string why;
+    try {
+        Page p = http_request(r);
+        if (blocked(p.code)) {
+            why = "HTTP " + std::to_string(p.code);
+        } else {
+            std::vector<Hit> hits = parse_duckduckgo(p.body);
+            if (!hits.empty()) return hits;
+        }
+    } catch (const std::exception & e) {
+        why = e.what();
+    }
+    // Blocked or empty: try the lighter Lite page.
+    Request l;
+    l.url = "https://lite.duckduckgo.com/lite/";
+    l.method = "POST";
+    l.has_body = true;
+    l.content_type = "application/x-www-form-urlencoded";
+    l.body = "q=" + url_encode(q);
+    l.headers = {{"Referer", "https://lite.duckduckgo.com/"}, {"Origin", "https://lite.duckduckgo.com"}};
+    l.limit = 1'000'000;
+    l.browser = true;
+    pace_search();
+    Page p = http_request(l);
+    if (blocked(p.code)) throw HttpError("HTTP " + std::to_string(p.code) + (why.empty() ? "" : " (html: " + why + ")"));
+    return parse_duckduckgo_lite(p.body);
+}
+
+std::vector<Hit> html_search(const std::string & url, std::vector<Hit> (*parse)(const std::string &)) {
+    Request r;
+    r.url = url;
+    r.limit = 1'500'000;
+    r.browser = true;
+    pace_search();
+    Page p = http_request(r);
+    if (blocked(p.code)) throw HttpError("HTTP " + std::to_string(p.code));
+    return parse(p.body);
+}
+
+std::vector<Hit> bing_search(const std::string & q) {
+    return html_search("https://www.bing.com/search?q=" + url_encode(q), parse_bing);
+}
+
+std::vector<Hit> yahoo_search(const std::string & q) {
+    return html_search("https://search.yahoo.com/search?p=" + url_encode(q), parse_yahoo);
+}
+
+std::vector<Hit> startpage_search(const std::string & q) {
+    Request r;
+    r.url = "https://www.startpage.com/sp/search";
+    r.method = "POST";
+    r.has_body = true;
+    r.content_type = "application/x-www-form-urlencoded";
+    r.body = "query=" + url_encode(q) + "&cat=web&language=english";
+    r.headers = {{"Referer", "https://www.startpage.com/"}, {"Origin", "https://www.startpage.com"}};
+    r.limit = 1'500'000;
+    r.browser = true;
+    pace_search();
+    Page p = http_request(r);
+    if (blocked(p.code)) throw HttpError("HTTP " + std::to_string(p.code));
+    return parse_startpage(p.body);
+}
+
+std::vector<Hit> brave_web_search(const std::string & q) {
+    return html_search("https://search.brave.com/search?q=" + url_encode(q) + "&source=web", parse_brave_web);
+}
+
+std::vector<Hit> google_search(const std::string & q) {
+    return html_search("https://www.google.com/search?q=" + url_encode(q) + "&hl=en&gl=us&gbv=1", parse_google);
 }
 
 std::string ui_language() {
@@ -710,6 +1166,11 @@ std::string str_arg(const json & args, const char * k) {
     return args[k].dump();
 }
 
+bool known_provider(const std::string & p) {
+    return p == "duckduckgo" || p == "bing" || p == "yahoo" || p == "startpage" || p == "brave_web" || p == "google" ||
+           p == "brave" || p == "tavily" || p == "searxng";
+}
+
 struct SearchConfig {
     std::string provider = "duckduckgo", brave_key, tavily_key, searx_url;
 };
@@ -720,11 +1181,25 @@ ToolResult web_search(const std::string & query, int max_results, const SearchCo
     const int n = std::max(1, std::min(10, max_results));
     std::vector<std::string> notes;
     std::vector<std::pair<std::string, std::function<std::vector<Hit>()>>> tries;
-    if (cfg.provider == "brave") tries.push_back({"Brave Search", [&] { return brave_search(q, n, cfg.brave_key); }});
-    else if (cfg.provider == "tavily") tries.push_back({"Tavily", [&] { return tavily_search(q, n, cfg.tavily_key); }});
-    else if (cfg.provider == "searxng") tries.push_back({"SearXNG", [&] { return searx_search(q, cfg.searx_url); }});
-    tries.push_back({"DuckDuckGo", [&] { return ddg_search(q); }});
-    tries.push_back({"Wikipedia", [&] { return wikipedia_search(q); }});
+    if (cfg.provider == "brave") tries.push_back({"Brave Search", [&] { pace_search(); return brave_search(q, n, cfg.brave_key); }});
+    else if (cfg.provider == "tavily") tries.push_back({"Tavily", [&] { pace_search(); return tavily_search(q, n, cfg.tavily_key); }});
+    else if (cfg.provider == "searxng") tries.push_back({"SearXNG", [&] { pace_search(); return searx_search(q, cfg.searx_url); }});
+    else if (cfg.provider == "bing") tries.push_back({"Bing", [&] { return bing_search(q); }});
+    else if (cfg.provider == "yahoo") tries.push_back({"Yahoo", [&] { return yahoo_search(q); }});
+    else if (cfg.provider == "brave_web") tries.push_back({"Brave Web", [&] { return brave_web_search(q); }});
+    else if (cfg.provider == "startpage") tries.push_back({"Startpage", [&] { return startpage_search(q); }});
+    else if (cfg.provider == "google") tries.push_back({"Google", [&] { return google_search(q); }});
+    const std::vector<std::pair<std::string, std::pair<std::string, std::function<std::vector<Hit>()>>>> free_web = {
+        {"duckduckgo", {"DuckDuckGo", [&] { return ddg_search(q); }}},
+        {"bing", {"Bing", [&] { return bing_search(q); }}},
+        {"yahoo", {"Yahoo", [&] { return yahoo_search(q); }}},
+        {"brave_web", {"Brave Web", [&] { return brave_web_search(q); }}},
+        {"startpage", {"Startpage", [&] { return startpage_search(q); }}},
+        {"google", {"Google", [&] { return google_search(q); }}},
+    };
+    for (const auto & [id, t] : free_web)
+        if (id != cfg.provider || id == "duckduckgo") tries.push_back(t); // duckduckgo is not pushed above
+    tries.push_back({"Wikipedia", [&] { pace_search(); return wikipedia_search(q); }});
     for (auto & [name, run] : tries) {
         std::vector<Hit> hits;
         try {
@@ -764,6 +1239,7 @@ ToolResult web_fetch(const std::string & url_in, int max_chars) {
     if (u.scheme != "http" && u.scheme != "https") return {false, "Error: only http and https pages are read."};
     Request r;
     r.url = url;
+    r.browser = true;
     Page p = http_request(r);
     if (p.code >= 400) return {false, "Error: HTTP " + std::to_string(p.code) + " from " + p.url};
     const std::string type = lower(p.type);
@@ -1421,7 +1897,7 @@ struct Prefs {
         b("master", master); b("web", web); b("device", device); b("location", location);
         b("calendar", calendar); b("clipboard", clipboard); b("custom", custom);
         const std::string p = json_str(j, "provider");
-        if (p == "duckduckgo" || p == "brave" || p == "tavily" || p == "searxng") provider = p;
+        if (known_provider(p)) provider = p;
         brave_key = json_str(j, "braveKey");
         tavily_key = json_str(j, "tavilyKey");
         searx_url = json_str(j, "searxUrl");
@@ -1881,7 +2357,8 @@ json ToolServer::set(const json & patch) {
             *b = v.get<bool>();
         } else if (k == "provider") {
             const std::string p = v.is_string() ? v.get<std::string>() : "";
-            if (p != "duckduckgo" && p != "brave" && p != "tavily" && p != "searxng") throw std::runtime_error("unknown search provider");
+            if (p != "duckduckgo" && p != "bing" && p != "yahoo" && p != "startpage" && p != "brave_web" && p != "google" &&
+                p != "brave" && p != "tavily" && p != "searxng") throw std::runtime_error("unknown search provider");
             next.provider = p;
         } else if (k == "braveKey" || k == "tavilyKey" || k == "searxUrl") {
             if (!v.is_string()) throw std::runtime_error(k + " must be text");

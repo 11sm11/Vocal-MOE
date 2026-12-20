@@ -78,7 +78,7 @@ fun ToolsSection(open: Boolean, onToggle: () -> Unit) {
                 ToolPrefs.BRAVE -> SecretField(ToolPrefs.BRAVE, "Brave Search API key", "From api-dashboard.search.brave.com (a free plan exists).")
                 ToolPrefs.TAVILY -> SecretField(ToolPrefs.TAVILY, "Tavily API key", "From app.tavily.com (a free plan exists).")
                 ToolPrefs.SEARXNG -> SecretField(ToolPrefs.SEARXNG, "SearXNG address", "Like http://192.168.1.20:8888 - JSON output must be enabled on the server.", secret = false)
-                else -> Hint("No account or key. If it fails, Wikipedia is searched instead.")
+                else -> Hint("No account or key. If it fails, the other free search sites are tried, then Wikipedia.")
             }
         }
 

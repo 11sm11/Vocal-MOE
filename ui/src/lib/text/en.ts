@@ -1167,7 +1167,7 @@ export const en = {
   'tools.tavily.help': 'From app.tavily.com (a free plan exists). Kept on this computer only.',
   'tools.searx': 'SearXNG address',
   'tools.searx.help': 'Like http://192.168.1.20:8888 - JSON output must be enabled on the server. Kept on this computer only.',
-  'tools.ddg.help': 'No account or key. If it fails, Wikipedia is searched instead.',
+  'tools.ddg.help': 'No account or key. If it fails, the other free search sites are tried, then Wikipedia.',
   'tools.computer': 'This computer',
   'tools.computer.help': 'What these read goes only to the model on this computer.',
   'tools.device': 'Device info',

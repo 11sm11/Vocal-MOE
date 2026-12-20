@@ -31,11 +31,21 @@ object ToolPrefs {
     const val BRAVE = "brave"
     const val TAVILY = "tavily"
     const val SEARXNG = "searxng"
+    const val BING = "bing"
+    const val YAHOO = "yahoo"
+    const val STARTPAGE = "startpage"
+    const val BRAVE_WEB = "brave_web"
+    const val GOOGLE = "google"
     val PROVIDERS = listOf(
-        DUCKDUCKGO to "DuckDuckGo (no key)",
-        BRAVE to "Brave Search (your API key)",
-        TAVILY to "Tavily (your API key)",
-        SEARXNG to "SearXNG (your server)",
+        DUCKDUCKGO to "DuckDuckGo (free)",
+        BING to "Bing (free)",
+        YAHOO to "Yahoo (free)",
+        STARTPAGE to "Startpage (free)",
+        BRAVE_WEB to "Brave Web (free)",
+        GOOGLE to "Google (free)",
+        BRAVE to "Brave Search (API key)",
+        TAVILY to "Tavily (API key)",
+        SEARXNG to "SearXNG (self-hosted)",
     )
 
     // Bumped on every change, so a screen that shows the settings redraws.

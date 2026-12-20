@@ -44,10 +44,15 @@ export type ToolsPatch = Partial<
 
 /** The search services, as Android lists them. */
 export const TOOL_PROVIDERS: { id: string; label: string }[] = [
-  { id: 'duckduckgo', label: 'DuckDuckGo' },
-  { id: 'brave', label: 'Brave Search' },
-  { id: 'tavily', label: 'Tavily' },
-  { id: 'searxng', label: 'SearXNG' },
+  { id: 'duckduckgo', label: 'DuckDuckGo (free)' },
+  { id: 'bing', label: 'Bing (free)' },
+  { id: 'yahoo', label: 'Yahoo (free)' },
+  { id: 'startpage', label: 'Startpage (free)' },
+  { id: 'brave_web', label: 'Brave Web (free)' },
+  { id: 'google', label: 'Google (free)' },
+  { id: 'brave', label: 'Brave Search (API key)' },
+  { id: 'tavily', label: 'Tavily (API key)' },
+  { id: 'searxng', label: 'SearXNG (self-hosted)' },
 ];
 
 const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);

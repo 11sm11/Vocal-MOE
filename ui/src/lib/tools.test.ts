@@ -32,7 +32,7 @@ describe('tools state from the Windows app', () => {
     expect(approvalTitle(a)).toBe('Add the tool w?');
     expect(mayReach(a.tool, true)).toBe('May reach: no website (works offline)');
   });
-  it('offers the four search services', () => {
-    expect(TOOL_PROVIDERS.map((p) => p.id)).toEqual(['duckduckgo', 'brave', 'tavily', 'searxng']);
+  it('offers the free search sites and the keyed services', () => {
+    expect(TOOL_PROVIDERS.map((p) => p.id)).toEqual(['duckduckgo', 'bing', 'yahoo', 'startpage', 'brave_web', 'google', 'brave', 'tavily', 'searxng']);
   });
 });

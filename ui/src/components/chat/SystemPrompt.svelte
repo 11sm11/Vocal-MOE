@@ -1,6 +1,7 @@
 <script lang="ts">
   // The conversation's system prompt (#625): the person's own, which they write here, plus
   // host-shared saved prompt presets and an optional default system prompt for new conversations.
+  import { untrack } from 'svelte';
   import Dialog from '../Dialog.svelte';
   import Icon from '../Icon.svelte';
   import { agentApi, type SystemPrompt } from '../../lib/agentApi';
@@ -35,7 +36,11 @@
     }
   }
   $effect(() => {
-    if (open) load();
+    if (open) {
+      untrack(() => {
+        void load();
+      });
+    }
   });
 
   async function save() {

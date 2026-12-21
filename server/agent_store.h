@@ -95,6 +95,10 @@ public:
     bool put_provider(const json & provider, const std::string * key, std::string & err);
     bool remove_provider(const std::string & id);
 
+    // ---- saved system prompts: {default_text, presets: [{id, name, text}]} ----
+    json system_prompts() const;
+    void set_system_prompts(json data);
+
     const std::string & data_dir() const { return data_dir_; }
 
 private:
@@ -111,6 +115,7 @@ private:
     json providers_ = json::array();
     std::map<std::string, bool> skills_;
     std::map<std::string, std::string> keys_; // provider id -> key
+    json system_prompts_ = json{{"default_text", ""}, {"presets", json::array()}};
 };
 
 } // namespace bmoe::server::agent

@@ -37,6 +37,7 @@ import {
   type Workspace,
 } from './agent';
 import { isObject } from './guards';
+import { isSavedSystemPrompts, type SavedSystemPrompts } from './systemPrompts';
 
 const seg = encodeURIComponent;
 
@@ -116,6 +117,10 @@ export const agentApi = {
 
   /** What the model reads before a conversation, exactly as sent (#625); `own` is set with patchConversation. */
   systemPrompt: (id: string) => request<SystemPrompt>('GET', `api/conversations/${seg(id)}/system`, undefined, isSystemPrompt),
+  /** Host-shared saved system prompt presets and optional default system prompt for new chats. */
+  systemPrompts: () => request<SavedSystemPrompts>('GET', 'api/system-prompts', undefined, isSavedSystemPrompts),
+  saveSystemPrompts: (body: SavedSystemPrompts) =>
+    request<SavedSystemPrompts>('PUT', 'api/system-prompts', body, isSavedSystemPrompts),
 
   skills: () => request<Skill[]>('GET', 'api/skills', undefined, isListOf<Skill>(isSkill)),
   createSkill: (s: { name: string; description: string; body: string }) => request<unknown>('POST', 'api/skills', s),

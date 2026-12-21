@@ -21,7 +21,16 @@ import { LEGACY_INDEX_KEY, importLegacy } from '../lib/legacyImport';
 import { browserStorage, readKey } from '../lib/storage';
 import type { SseEvent } from '../lib/sse';
 import { t } from '../lib/text';
+import { applyProfileToSystemPrompt, formatTaggedTitle } from '../lib/profile';
+import {
+  readLocalSystemPrompts,
+  removePreset,
+  upsertPreset,
+  writeLocalSystemPrompts,
+  type SavedSystemPrompts,
+} from '../lib/systemPrompts';
 import { decisions } from './decisions.svelte';
+import { prefs } from './prefs.svelte';
 import { desktopState } from './desktop.svelte';
 import { server } from './server.svelte';
 import { rag } from './rag.svelte';
@@ -66,8 +75,16 @@ class AgentStore {
   /** How many conversations the first start moved from this browser to the server. */
   imported = $state(0);
 
+  /** Host-shared saved system prompt presets and optional default system prompt for new chats. */
+  savedSystemPrompts = $state<SavedSystemPrompts>(readLocalSystemPrompts());
   /** What a new conversation starts with: the composer's chips before the first message. */
-  draft = $state<Draft>({ workspace: null, mode: 'ask', route: 'local', agent: BUILTIN_AGENT, system: '' });
+  draft = $state<Draft>({
+    workspace: null,
+    mode: 'ask',
+    route: 'local',
+    agent: BUILTIN_AGENT,
+    system: readLocalSystemPrompts().default_text,
+  });
   /** What conversations here can do; until the server says, plain chat with the built-in agent and
    *  no image taken (no limit is known before the answer, which comes at start). */
   caps = $state<AgentCapabilities>({ tools: true, commands: false, agents: [], image_limits: { max_images: 0, max_bytes: 0 } });
@@ -82,6 +99,7 @@ class AgentStore {
   route = $derived(this.current?.route ?? this.draft.route);
   agentId = $derived(this.current?.agent ?? this.draft.agent);
   system = $derived(this.current ? (this.current.system ?? '') : this.draft.system);
+  defaultSystemPrompt = $derived(this.savedSystemPrompts.default_text);
 
   private started = false;
   private opening = 0;
@@ -99,6 +117,7 @@ class AgentStore {
     this.refreshWorkspaces();
     this.refreshProviders();
     this.refreshCapabilities();
+    this.refreshSystemPrompts();
   }
 
   async refreshCapabilities(): Promise<void> {
@@ -107,6 +126,54 @@ class AgentStore {
     } catch {
       // an older server: the built-in agent alone
     }
+  }
+
+  async refreshSystemPrompts(): Promise<void> {
+    try {
+      const prevDefault = this.savedSystemPrompts.default_text;
+      const loaded = await agentApi.systemPrompts();
+      this.savedSystemPrompts = loaded;
+      writeLocalSystemPrompts(loaded);
+      if (!this.currentId && (this.draft.system === '' || this.draft.system === prevDefault)) {
+        this.draft = { ...this.draft, system: loaded.default_text };
+      }
+    } catch {
+      // Older server or offline: keep localStorage fallback.
+    }
+  }
+
+  async saveSystemPrompts(next: SavedSystemPrompts): Promise<boolean> {
+    this.clearError();
+    try {
+      const saved = await agentApi.saveSystemPrompts(next);
+      this.savedSystemPrompts = saved;
+      writeLocalSystemPrompts(saved);
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 404 || e.status === 405)) {
+        this.savedSystemPrompts = next;
+        writeLocalSystemPrompts(next);
+        return true;
+      }
+      this.fail(e);
+      return false;
+    }
+  }
+
+  async saveSystemPreset(name: string, text: string): Promise<boolean> {
+    const presets = upsertPreset(this.savedSystemPrompts.presets, name, text);
+    return this.saveSystemPrompts({ ...this.savedSystemPrompts, presets });
+  }
+
+  async deleteSystemPreset(id: string): Promise<boolean> {
+    const presets = removePreset(this.savedSystemPrompts.presets, id);
+    return this.saveSystemPrompts({ ...this.savedSystemPrompts, presets });
+  }
+
+  async setDefaultSystemPrompt(text: string): Promise<boolean> {
+    const ok = await this.saveSystemPrompts({ ...this.savedSystemPrompts, default_text: text });
+    if (ok && !this.currentId) this.draft = { ...this.draft, system: text };
+    return ok;
   }
 
   async refreshList(): Promise<void> {
@@ -162,8 +229,8 @@ class AgentStore {
     this.ragStatus = '';
     rag.setIncludeDocuments(false);
     this.clearError();
-    // A system prompt is the conversation's own: a new one starts without, as llama.cpp's web UI does.
-    this.draft = { ...this.draft, system: '', ...draft };
+    // Start a new conversation with the saved default system prompt (if any), unless overridden.
+    this.draft = { ...this.draft, system: this.savedSystemPrompts.default_text, ...draft };
   }
 
   async open(id: string): Promise<void> {
@@ -211,13 +278,26 @@ class AgentStore {
   }
 
   /** The open conversation's id, creating it from the draft on the first message. */
-  private async ensure(): Promise<string> {
+  private async ensure(firstMessage = ''): Promise<string> {
     if (this.currentId) return this.currentId;
     const d = this.draft;
+    const taggedTitle = formatTaggedTitle(prefs.profileName, firstMessage);
+    const effectiveSystem = applyProfileToSystemPrompt(d.system, prefs.profileName);
     const c = await agentApi.createConversation(
       d.agent === BUILTIN_AGENT
-        ? { workspace: d.workspace, mode: d.mode, route: d.route, system: d.system }
-        : { workspace: d.workspace, mode: d.mode, agent: d.agent },
+        ? {
+            workspace: d.workspace,
+            mode: d.mode,
+            route: d.route,
+            system: effectiveSystem,
+            ...(taggedTitle ? { title: taggedTitle } : {}),
+          }
+        : {
+            workspace: d.workspace,
+            mode: d.mode,
+            agent: d.agent,
+            ...(taggedTitle ? { title: taggedTitle } : {}),
+          },
     );
     this.currentId = c.id;
     this.current = c;
@@ -247,7 +327,7 @@ class AgentStore {
           promptToSend = retrieved.prompt;
         }
       }
-      const id = await this.ensure();
+      const id = await this.ensure(body);
       const r = await agentApi.send(id, promptToSend, think, images);
       if (id === this.currentId) {
         this.items = upsertItem(this.items, r.item);

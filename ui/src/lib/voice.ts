@@ -85,9 +85,18 @@ export function stripMarkdownForSpeech(text: string): string {
     .trim();
 }
 
+export const VOICE_RATE_MIN = 0.5;
+export const VOICE_RATE_MAX = 2.0;
+export const VOICE_RATE_STEP = 0.1;
+
 export function clampSpeechRate(rate: number): number {
   if (!Number.isFinite(rate)) return 1;
-  return Math.min(2, Math.max(0.5, Math.round(rate * 100) / 100));
+  const clamped = Math.min(VOICE_RATE_MAX, Math.max(VOICE_RATE_MIN, rate));
+  return Math.round(clamped * 10) / 10;
+}
+
+export function formatSpeechRate(rate: number): string {
+  return `${clampSpeechRate(rate).toFixed(1)}x`;
 }
 
 export interface SpeakOptions {

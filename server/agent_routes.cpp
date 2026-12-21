@@ -281,6 +281,53 @@ void register_conversation_routes(httplib::Server & svr, const AgentRouteDeps & 
                             {"tokens", tokens},
                             {"external", external}});
     });
+    // Host-shared saved system prompt presets and optional default system prompt for new chats.
+    svr.Get("/api/system-prompts", [&d](const httplib::Request &, httplib::Response & res) {
+        send_json(res, d.store->system_prompts());
+    });
+    svr.Put("/api/system-prompts", [&d](const httplib::Request & req, httplib::Response & res) {
+        json body;
+        if (!parse_body(req, res, body)) return;
+        std::string default_text;
+        if (body.contains("default_text")) {
+            if (!body["default_text"].is_string())
+                return send_error(res, 400, "default_text must be a string", "invalid_request");
+            default_text = body["default_text"].get<std::string>();
+            if (default_text.size() > agent::k_system_max_bytes)
+                return send_error(res, 400,
+                                  "default_text is longer than " + std::to_string(agent::k_system_max_bytes) + " bytes",
+                                  "invalid_request");
+        }
+        json presets = json::array();
+        if (body.contains("presets")) {
+            if (!body["presets"].is_array())
+                return send_error(res, 400, "presets must be an array", "invalid_request");
+            if (body["presets"].size() > 50)
+                return send_error(res, 400, "at most 50 saved system prompts are allowed", "invalid_request");
+            for (const json & p : body["presets"]) {
+                if (!p.is_object())
+                    return send_error(res, 400, "each preset must be an object", "invalid_request");
+                if (!p.contains("name") || !p["name"].is_string())
+                    return send_error(res, 400, "preset name must be a string", "invalid_request");
+                const std::string name = p["name"].get<std::string>();
+                if (name.empty() || name.size() > 80)
+                    return send_error(res, 400, "preset name must be 1 to 80 bytes", "invalid_request");
+                if (!p.contains("text") || !p["text"].is_string())
+                    return send_error(res, 400, "preset text must be a string", "invalid_request");
+                const std::string text = p["text"].get<std::string>();
+                if (text.size() > agent::k_system_max_bytes)
+                    return send_error(res, 400,
+                                      "preset text is longer than " + std::to_string(agent::k_system_max_bytes) + " bytes",
+                                      "invalid_request");
+                std::string id = (p.contains("id") && p["id"].is_string()) ? p["id"].get<std::string>() : std::string();
+                if (id.empty() || id.size() > 64) id = agent::new_id("sp");
+                presets.push_back(json{{"id", id}, {"name", name}, {"text", text}});
+            }
+        }
+        json clean{{"default_text", default_text}, {"presets", presets}};
+        d.store->set_system_prompts(clean);
+        send_json(res, clean);
+    });
     svr.Patch(R"(/api/conversations/([^/]+))", [&d](const httplib::Request & req, httplib::Response & res) {
         const std::string id = req.matches[1].str();
         json body;

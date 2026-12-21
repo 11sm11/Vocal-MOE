@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { classifyDocumentFile, formatAttachedDocumentsPrompt } from './documentFiles';
 import {
   clampSpeechRate,
+  formatSpeechRate,
   createDictationController,
   isSttSupported,
   isTtsSupported,
@@ -66,6 +67,12 @@ describe('voice helpers', () => {
     expect(clampSpeechRate(0.1)).toBe(0.5);
     expect(clampSpeechRate(3.5)).toBe(2);
     expect(clampSpeechRate(Number.NaN)).toBe(1);
+    expect(clampSpeechRate(1.1000000000000001)).toBe(1.1);
+    expect(clampSpeechRate(1.24)).toBe(1.2);
+    expect(clampSpeechRate(1.26)).toBe(1.3);
+    expect(formatSpeechRate(1)).toBe('1.0x');
+    expect(formatSpeechRate(1.1000000000000001)).toBe('1.1x');
+    expect(formatSpeechRate(2.5)).toBe('2.0x');
   });
 });
 

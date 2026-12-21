@@ -90,6 +90,22 @@ std::vector<std::string> AgentStore::load() {
     if (read_json(d / "workspaces.json", j, warnings) && j.is_array()) workspaces_ = j;
     if (read_json(d / "tasks.json", j, warnings) && j.is_array()) tasks_ = j;
     if (read_json(d / "providers.json", j, warnings) && j.is_array()) providers_ = j;
+    if (read_json(d / "system_prompts.json", j, warnings) && j.is_object()) {
+        json clean{{"default_text", j.contains("default_text") && j["default_text"].is_string()
+                                        ? j["default_text"].get<std::string>()
+                                        : std::string()},
+                   {"presets", json::array()}};
+        if (j.contains("presets") && j["presets"].is_array()) {
+            for (const json & p : j["presets"]) {
+                if (p.is_object() && p.contains("id") && p["id"].is_string() && !p["id"].get<std::string>().empty() &&
+                    p.contains("name") && p["name"].is_string() && !p["name"].get<std::string>().empty() &&
+                    p.contains("text") && p["text"].is_string()) {
+                    clean["presets"].push_back(json{{"id", p["id"]}, {"name", p["name"]}, {"text", p["text"]}});
+                }
+            }
+        }
+        system_prompts_ = std::move(clean);
+    }
     if (read_json(d / "skills.json", j, warnings) && j.is_object())
         for (auto it = j.begin(); it != j.end(); ++it)
             if (it.value().is_boolean()) skills_[it.key()] = it.value().get<bool>();
@@ -387,6 +403,17 @@ bool AgentStore::remove_provider(const std::string & id) {
     if (!save_credentials_locked(err)) std::fprintf(stderr, "warning: %s\n", err.c_str());
     save_list_locked("providers.json", providers_);
     return true;
+}
+
+json AgentStore::system_prompts() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return system_prompts_;
+}
+
+void AgentStore::set_system_prompts(json data) {
+    std::lock_guard<std::mutex> lk(m_);
+    system_prompts_ = std::move(data);
+    save_list_locked("system_prompts.json", system_prompts_);
 }
 
 } // namespace bmoe::server::agent

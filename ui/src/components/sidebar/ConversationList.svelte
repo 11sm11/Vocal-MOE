@@ -1,11 +1,18 @@
 <script lang="ts">
   // The sidebar's conversations, by workspace and by date (lib/items' groupConversations), each a
-  // link with its state, renamed in place and deleted on a second press.
+  // link with its state, renamed in place and deleted on a second press. Above the list sits a
+  // compact per-device profile chip ("Who's chatting?") and person filter pills for shared hosts.
   import Icon from '../Icon.svelte';
   import { timeMs, type ConversationSummary } from '../../lib/agent';
   import { groupConversations } from '../../lib/items';
+  import {
+    knownProfiles,
+    matchesProfileFilter,
+    type ProfileFilter,
+  } from '../../lib/profile';
   import { conversationHref } from '../../lib/route';
   import { agent } from '../../stores/agent.svelte';
+  import { prefs } from '../../stores/prefs.svelte';
   import { LOCALE, t } from '../../lib/text';
   import { router } from '../../stores/router.svelte';
   import { clock } from '../../stores/clock.svelte';
@@ -15,9 +22,45 @@
   let renaming = $state('');
   let renameText = $state('');
   let confirmDelete = $state('');
+  let editingProfile = $state(false);
+  let profileInput = $state('');
+  let profileFilter = $state<ProfileFilter>(prefs.profileName ? 'mine' : 'all');
+
   // Once a minute is enough for the day groups and the times beside each entry.
   let now = $derived(clock.minute);
-  let groups = $derived(groupConversations(agent.conversations, agent.workspaces, now, query));
+  let people = $derived(knownProfiles(agent.conversations, prefs.profileName));
+  let otherPeople = $derived(
+    people.filter((p) => !prefs.profileName || p.toLowerCase() !== prefs.profileName.toLowerCase()),
+  );
+  let showFilterBar = $derived(Boolean(prefs.profileName) || people.length > 0);
+  let effectiveFilter = $derived<ProfileFilter>(
+    profileFilter === 'mine' && !prefs.profileName ? 'all' : profileFilter,
+  );
+  let filtered = $derived(
+    agent.conversations.filter((c) => matchesProfileFilter(c, effectiveFilter, prefs.profileName)),
+  );
+  let groups = $derived(groupConversations(filtered, agent.workspaces, now, query));
+  let filterLabel = $derived(
+    effectiveFilter === 'mine' ? prefs.profileName : effectiveFilter === 'all' ? '' : effectiveFilter,
+  );
+
+  function startProfileEdit() {
+    profileInput = prefs.profileName;
+    editingProfile = true;
+  }
+  function commitProfile() {
+    const hadName = Boolean(prefs.profileName);
+    prefs.setProfileName(profileInput);
+    editingProfile = false;
+    if (prefs.profileName && !hadName) profileFilter = 'mine';
+    else if (!prefs.profileName && profileFilter === 'mine') profileFilter = 'all';
+  }
+  function clearProfile() {
+    prefs.setProfileName('');
+    profileInput = '';
+    editingProfile = false;
+    if (profileFilter === 'mine') profileFilter = 'all';
+  }
 
   function startRename(c: ConversationSummary) {
     renaming = c.id;
@@ -47,6 +90,79 @@
   };
 </script>
 
+<div class="profile-bar">
+  {#if editingProfile}
+    <form
+      class="profile-form"
+      onsubmit={(e) => {
+        e.preventDefault();
+        commitProfile();
+      }}
+    >
+      <label class="visually-hidden" for="profile-name-input">{t('profile.who')}</label>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input
+        id="profile-name-input"
+        type="text"
+        maxlength="32"
+        placeholder={t('profile.placeholder')}
+        bind:value={profileInput}
+        autofocus
+        onkeydown={(e) => e.key === 'Escape' && (editingProfile = false)}
+      />
+      <button type="submit" class="ghost icon tiny" title={t('action.save')} aria-label={t('action.save')}>
+        <Icon name="check" size={14} />
+      </button>
+      {#if prefs.profileName}
+        <button type="button" class="ghost icon tiny" title={t('profile.clear')} aria-label={t('profile.clear')} onclick={clearProfile}>
+          <Icon name="close" size={14} />
+        </button>
+      {/if}
+    </form>
+  {:else}
+    <button
+      type="button"
+      class="profile-chip"
+      class:active={Boolean(prefs.profileName)}
+      title={prefs.profileName ? t('profile.edit') : t('profile.who')}
+      onclick={startProfileEdit}
+    >
+      <Icon name="user" size={14} />
+      <span class="profile-label">
+        {prefs.profileName ? t('profile.chattingAs', { name: prefs.profileName }) : t('profile.who')}
+      </span>
+      <Icon name="edit" size={13} />
+    </button>
+  {/if}
+
+  {#if showFilterBar}
+    <div class="filter-pills" role="group" aria-label={t('profile.filter')}>
+      {#if prefs.profileName}
+        <button
+          type="button"
+          class="pill"
+          class:selected={effectiveFilter === 'mine'}
+          onclick={() => (profileFilter = 'mine')}
+        >{t('profile.filter.mine')}</button>
+      {/if}
+      <button
+        type="button"
+        class="pill"
+        class:selected={effectiveFilter === 'all'}
+        onclick={() => (profileFilter = 'all')}
+      >{t('profile.filter.all')}</button>
+      {#each otherPeople as person (person)}
+        <button
+          type="button"
+          class="pill"
+          class:selected={effectiveFilter.toLowerCase() === person.toLowerCase()}
+          onclick={() => (profileFilter = person)}
+        >{person}</button>
+      {/each}
+    </div>
+  {/if}
+</div>
+
 <div class="list" role="list" aria-label={t('conversation.list')}>
   {#if agent.listState === 'loading'}
     {#each [0, 1, 2, 3] as i (i)}<span class="skeleton row-skel"></span>{/each}
@@ -55,7 +171,14 @@
   {:else if agent.listState === 'error'}
     <p class="note small err">{t('conversation.listFailed')} <button type="button" class="link" onclick={() => agent.refreshList()}>{t('action.retry')}</button></p>
   {:else if groups.length === 0}
-    <p class="note muted small">{query ? t('conversation.noMatch') : t('conversation.none')}</p>
+    {#if !query && filterLabel && agent.conversations.length > 0}
+      <p class="note muted small">
+        {t('profile.emptyFor', { name: filterLabel })}
+        <button type="button" class="link" onclick={() => (profileFilter = 'all')}>{t('profile.showAll')}</button>
+      </p>
+    {:else}
+      <p class="note muted small">{query ? t('conversation.noMatch') : t('conversation.none')}</p>
+    {/if}
   {/if}
   {#each groups as g (g.key)}
     <div class="group" role="presentation">
@@ -106,6 +229,80 @@
 </div>
 
 <style>
+  .profile-bar {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s1);
+    padding: var(--s1) 0;
+  }
+  .profile-chip {
+    display: flex;
+    align-items: center;
+    gap: var(--s1);
+    width: 100%;
+    min-height: 2rem;
+    padding: 0 var(--s2);
+    border: var(--edge) solid var(--line);
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    justify-content: flex-start;
+  }
+  .profile-chip:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .profile-chip.active {
+    color: var(--text);
+    background: var(--shell-2);
+  }
+  .profile-label {
+    flex: 1;
+    min-width: 0;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .profile-form {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .profile-form input {
+    flex: 1;
+    min-width: 0;
+    min-height: 2rem;
+    padding: 0 var(--s2);
+    font-size: var(--fs-xs);
+  }
+  .filter-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .pill {
+    min-height: 1.5rem;
+    padding: 0 var(--s2);
+    border: var(--edge) solid var(--line);
+    border-radius: var(--pill);
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--fs-xs);
+    font-weight: 500;
+  }
+  .pill:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+  .pill.selected {
+    background: var(--on-shell);
+    border-color: var(--on-shell);
+    color: var(--shell);
+    font-weight: 600;
+  }
   .list {
     flex: 1;
     min-height: 0;
@@ -217,14 +414,14 @@
     margin: 2px var(--s2);
   }
   @media (pointer: coarse) {
+    .entry {
+      min-height: 2.75rem;
+    }
     .row-actions {
       display: flex;
     }
     .when {
       display: none;
-    }
-    .entry {
-      min-height: 2.75rem;
     }
   }
 </style>

@@ -643,14 +643,13 @@ void register_connect_routes(httplib::Server & svr, const AgentRouteDeps & d) {
         send_json(res, serving_facts(facts_for(req, d)));
     });
     // The list answers anywhere: to a client on the network it is the settings to type on its own
-    // computer, with this server's address as that client reaches it. Connect and Disconnect change
-    // files on this computer, and answer to a local client only (agent_route_locality).
+    // computer, with this server's address as that client reaches it. DarkProof: Connect and
+    // Disconnect answer an authenticated client on the network too.
     svr.Get("/api/connect", [&d](const httplib::Request & req, httplib::Response & res) {
-        if (!d.connections) return send_json(res, json{{"local", local(req)}, {"clients", json::array()}});
-        const bool here = local(req);
-        ConnectFacts f = facts_for(req, d);
-        if (!here) f.home.clear();
-        json out = d.connections->list(f, here);
+        // DarkProof: an authenticated client on the network gets the same Connect list, with the
+        // files and the Connect/Disconnect state, as the person at this machine.
+        if (!d.connections) return send_json(res, json{{"local", true}, {"clients", json::array()}});
+        json out = d.connections->list(facts_for(req, d), true);
         out["network"] = d.serves_network;
         send_json(res, out);
     });

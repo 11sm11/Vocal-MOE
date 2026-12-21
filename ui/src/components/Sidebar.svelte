@@ -1,25 +1,26 @@
 <script lang="ts">
-  // The left column (docs/screens.md, "Layout"): the mark, New conversation, search, the way to
+  // The left column (docs/screens.md, "Layout"): the mark, New conversation, the way to
   // every other screen, the conversations by workspace and by date, and at the foot the engine:
   // the loaded model and what it is doing. Folded, it is a rail of icons; on a phone, a drawer.
   import Icon, { type IconName } from './Icon.svelte';
   import Logo from './Logo.svelte';
   import { WORDMARK } from '../lib/logo';
   import ModelCard from './ModelCard.svelte';
-  import ConversationList from './sidebar/ConversationList.svelte';
+  import ProfileStrip from './sidebar/ProfileStrip.svelte';
   import { href, type Route } from '../lib/route';
   import { agent } from '../stores/agent.svelte';
   import { prefs } from '../stores/prefs.svelte';
+  import { conversationSearch } from '../stores/conversationSearch.svelte';
   import { t } from '../lib/text';
   import { router } from '../stores/router.svelte';
 
   let { drawer = false, onNavigate = () => {} }: { drawer?: boolean; onNavigate?: () => void } = $props();
 
-  let query = $state('');
   let collapsed = $derived(prefs.sidebarCollapsed && !drawer);
 
   // The screens, the machine first: it is what the app is about. One column, open or folded.
   const NAV: { route: Route; icon: IconName; key: string }[] = [
+    { route: 'conversations', icon: 'chat', key: 'nav.conversations' },
     { route: 'plan', icon: 'gauge', key: 'nav.plan' },
     { route: 'models', icon: 'box', key: 'nav.models' },
     { route: 'skills', icon: 'spark', key: 'nav.skills' },
@@ -27,6 +28,17 @@
     { route: 'connect', icon: 'plug', key: 'nav.connect' },
     { route: 'settings', icon: 'gear', key: 'nav.settings' },
   ];
+
+  // Search conversations: opens the Conversations screen, which shows the matches.
+  function openSearch() {
+    if (router.route !== 'conversations') location.hash = href('conversations');
+    if (drawer) onNavigate();
+  }
+  function openSearchFromRail() {
+    prefs.setSidebarCollapsed(false);
+    openSearch();
+    queueMicrotask(() => document.querySelector<HTMLInputElement>('.side input[type="search"]')?.focus());
+  }
 
   function newConversation() {
     agent.newConversation();
@@ -55,6 +67,10 @@
     {/if}
   </div>
 
+  {#if !collapsed}
+    <ProfileStrip />
+  {/if}
+
   <div class="actions">
     <button type="button" class="new" class:icon={collapsed} onclick={newConversation} title={t('conversation.new')}>
       <Icon name="plus" />
@@ -64,10 +80,10 @@
       <label class="search">
         <Icon name="search" size={16} />
         <span class="visually-hidden">{t('conversation.search')}</span>
-        <input type="search" placeholder={t('conversation.search')} bind:value={query} />
+        <input type="search" placeholder={t('conversation.search')} bind:value={conversationSearch.query} onfocus={openSearch} oninput={openSearch} />
       </label>
     {:else}
-      <button type="button" class="ghost icon" title={t('conversation.search')} aria-label={t('conversation.search')} onclick={() => prefs.setSidebarCollapsed(false)}>
+      <button type="button" class="ghost icon" title={t('conversation.search')} aria-label={t('conversation.search')} onclick={openSearchFromRail}>
         <Icon name="search" />
       </button>
     {/if}
@@ -84,11 +100,7 @@
     {/each}
   </ul>
 
-  {#if !collapsed}
-    <ConversationList {query} {onNavigate} />
-  {:else}
-    <div class="fill"></div>
-  {/if}
+  <div class="fill"></div>
 
   <div class="foot">
     <ModelCard compact={collapsed} {onNavigate} />
@@ -194,8 +206,7 @@
     width: 100%;
     outline: none;
     color: var(--text);
-  }
-  .fill {
+  }  .fill {
     flex: 1;
     min-height: 0;
   }

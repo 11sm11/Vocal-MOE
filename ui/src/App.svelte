@@ -12,6 +12,7 @@
   import StatusBar from './components/StatusBar.svelte';
   import Connect from './routes/Connect.svelte';
   import Conversation from './routes/Conversation.svelte';
+  import Conversations from './routes/Conversations.svelte';
   import Models from './routes/Models.svelte';
   import Plan from './routes/Plan.svelte';
   import Settings from './routes/Settings.svelte';
@@ -123,9 +124,8 @@
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === 'k') {
       e.preventDefault();
-      if (narrow) drawerOpen = true;
-      else prefs.setSidebarCollapsed(false);
-      queueMicrotask(() => document.querySelector<HTMLInputElement>('.side input[type="search"]')?.focus());
+      location.hash = href('conversations');
+      queueMicrotask(() => document.querySelector<HTMLInputElement>('.side input[type="search"], .conversations input[type="search"]')?.focus());
     } else if (e.key === 'Escape' && drawerOpen) {
       drawerOpen = false;
     }
@@ -161,6 +161,8 @@
     <div class="screen" class:scroll={router.route !== 'chat'} bind:this={screenEl}>
       {#if router.route === 'chat'}
         <Conversation />
+      {:else if router.route === 'conversations'}
+        <Conversations />
       {:else if router.route === 'models'}
         <Models />
       {:else if router.route === 'settings'}

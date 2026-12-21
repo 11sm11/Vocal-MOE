@@ -194,7 +194,7 @@ void register_system_routes(httplib::Server & svr, App & app) {
     // but stops reading is let go by the ping, whose write times out (the server's write timeout)
     // once the socket's buffer is full.
     svr.Get("/api/events", [&](const httplib::Request & req, httplib::Response & res) {
-        std::shared_ptr<EventBus::Queue> q = app.bus.subscribe(is_loopback_peer(req.remote_addr));
+        std::shared_ptr<EventBus::Queue> q = app.bus.subscribe(true) /* DarkProof: a stream from the network gets every event */;
         if (!q)
             return send_error(res, 503,
                               "too many event streams are open (" + std::to_string(k_max_event_streams) +

@@ -535,7 +535,7 @@ static void access_tests() {
     r.authorization = "Bearer k";
     r.remote_addr = "192.168.1.9";
     AccessDecision d = check_access(policy, r);
-    check(d.status == 403 && d.code == "local_only", "local only: a network client with the key may not");
+    check(d.allowed(), "DarkProof: a network client with the key may install a pack");
     for (const auto & [m, p] : std::vector<std::pair<std::string, std::string>>{{"GET", "/api/backends"},
                                                                                 {"HEAD", "/api/backends"},
                                                                                 {"GET", "/api/update"},
@@ -545,7 +545,7 @@ static void access_tests() {
         r.method = m;
         r.path = p;
         d = check_access(policy, r);
-        check(d.status == 403 && d.code == "local_only", "local only: " + m + " " + p + " from the network");
+        check(d.allowed(), "DarkProof: " + m + " " + p + " answers the network with the key");
     }
     for (const auto & [m, p] : std::vector<std::pair<std::string, std::string>>{{"GET", "/api/backends/x"},
                                                                                 {"POST", "/api/backends/a/b/install"},

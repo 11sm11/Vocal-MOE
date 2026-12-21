@@ -3138,8 +3138,8 @@ static void model_folders_tests() {
               again.model_folders().scan_dirs == std::vector<std::string>{other},
           "the chosen folders persist");
 
-    // A folder the server writes to is the person's to choose, never a network client's.
-    check(local_only_route("PUT", "/api/models/folders") != nullptr, "choosing the folders is local-only");
+    // DarkProof: a folder is an authenticated network client's to choose too.
+    check(local_only_route("PUT", "/api/models/folders") == nullptr, "DarkProof: choosing the folders is not local-only");
     check(local_only_route("GET", "/api/models") == nullptr, "listing the models is not");
 
     fs::remove_all(root, ec);

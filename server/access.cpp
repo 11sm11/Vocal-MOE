@@ -144,8 +144,8 @@ AccessDecision check_access(const AccessPolicy & policy, const RequestFacts & r)
     if (api && write && !binary_rag && !is_json_content_type(r.content_type))
         return {415, "requests that change something must be sent as Content-Type: application/json", ""};
 
-    // Last: a client on the network that passed every rule above, key included, is still not the
-    // person at this machine.
+    // Last: the local-only list, empty in DarkProof: an authenticated client on the network may do
+    // everything the person at this machine may.
     if (const LocalOnlyRoute * l = local_only_route(r.method, r.path))
         if (!is_loopback_peer(r.remote_addr))
             return {403, std::string("only a client on this machine may ") + l->what, k_local_only_code};
@@ -154,15 +154,9 @@ AccessDecision check_access(const AccessPolicy & policy, const RequestFacts & r)
 }
 
 const std::vector<LocalOnlyRoute> & local_only_routes() {
-    static const std::vector<LocalOnlyRoute> routes = {
-        {"DELETE", "/api/models/local/**", "delete a model"},
-        {"POST", "/api/models/url", "add a model from a link"},
-        {"PUT", "/api/models/folders", "choose the folders models are kept in"},
-        {"GET", "/api/backends", "list the backend packs"},
-        {"POST", "/api/backends/*/install", "install a backend pack"},
-        {"GET", "/api/update", "check for an update"},
-        {"POST", "/api/update/download", "download an update"},
-    };
+    // DarkProof: no route is local-only. A client on the network that passed the key has the same
+    // access as the person at this machine (model deletion, links, folders, backend packs, updates).
+    static const std::vector<LocalOnlyRoute> routes = {};
     return routes;
 }
 

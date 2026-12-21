@@ -2,7 +2,7 @@
 // pane's width. None is an engine parameter.
 
 import { readKey, writeKey } from '../lib/storage';
-import { normalizeProfileName } from '../lib/profile';
+import { normalizeProfileName, type ProfileFilter } from '../lib/profile';
 import { readTheme, type Theme } from '../lib/theme';
 
 export { THEMES, type Theme } from '../lib/theme';
@@ -19,6 +19,13 @@ class Prefs {
   previewWidth = $state<number>(((v) => (v >= PREVIEW_MIN && v <= PREVIEW_MAX ? v : 520))(Number(readKey('bmoe.previewWidth'))));
   /** Per-device person name for shared family hosts; '' when unset. */
   profileName = $state<string>(normalizeProfileName(readKey('bmoe.profileName') ?? ''));
+  /** The sidebar's conversation filter pill: 'mine', 'all', or a person's name. */
+  profileFilter = $state<ProfileFilter>(this.profileName ? 'mine' : 'all');
+
+  /** The filter in force: 'mine' means 'all' while this device has no name. */
+  get effectiveProfileFilter(): ProfileFilter {
+    return this.profileFilter === 'mine' && !this.profileName ? 'all' : this.profileFilter;
+  }
 
   setTheme(v: Theme): void {
     this.theme = v;

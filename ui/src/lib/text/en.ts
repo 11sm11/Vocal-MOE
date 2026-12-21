@@ -31,6 +31,7 @@ export const en = {
   // Navigation and the frame.
   'nav.label': 'Conversations and screens',
   'nav.chat': 'Conversation',
+  'nav.conversations': 'Conversations',
   'nav.models': 'Models',
   'nav.plan': 'Wizard',
   'nav.settings': 'Settings',

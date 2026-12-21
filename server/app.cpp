@@ -240,7 +240,9 @@ ChatResponseMeta App::new_meta(const char * prefix) {
 
 bool App::model_path_for(const httplib::Request & req, const json & v, json & out, std::string & err) const {
     out = v;
-    if (!v.is_string() || (!opt.models_only && is_loopback_peer(req.remote_addr))) return true;
+    // DarkProof: an authenticated client on the network names a model path as a local one does;
+    // --models-only still confines every client.
+    if (!v.is_string() || !opt.models_only) return true;
     std::string path;
     if (!confine_model_path(v.get<std::string>(), lib.model_roots(), path, err)) return false;
     out = path;

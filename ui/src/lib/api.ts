@@ -198,6 +198,12 @@ export const api = {
   discoverAdd: (m: DiscoveredModel) =>
     request<HfAdded>('POST', 'api/hf/add', { repo: `${m.repo}/tree/${m.revision}`, name: m.name }, isHfAdded),
   removeAdded: (id: string) => request<unknown>('DELETE', `api/hf/entry/${encodeURIComponent(id)}`),
+  /** Settings > Tools of the Windows app, through the server (a browser without the desktop bridge). */
+  toolsState: () => request<unknown>('GET', 'api/tools/state'),
+  toolsSet: (patch: unknown) => request<unknown>('POST', 'api/tools/set', patch),
+  toolsImport: (text: string) => request<{ ok: boolean; message: string }>('POST', 'api/tools/import', { text }),
+  toolsEnable: (name: string, on: boolean) => request<unknown>('POST', 'api/tools/enable', { name, on }),
+  toolsDelete: (name: string) => request<unknown>('POST', 'api/tools/delete', { name }),
   /** A direct https link to a gguf, as a catalog entry; the download is then `download(id)`. */
   addUrl: (url: string) => request<HfAdded>('POST', 'api/models/url', { url }, isHfAdded),
   /** Delete a model from the models folder, named as the listing names it (`folder/name`), never a path. */

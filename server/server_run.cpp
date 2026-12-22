@@ -456,6 +456,8 @@ int wire_app(App & app, const Options & o, const StartPaths & paths, bool load_b
     app.agent_routes.host = &app.host;
     app.agent_routes.bus = &app.bus;
     app.agent_routes.user_skills_dir = (fs::u8path(data_dir) / "skills").u8string();
+    app.agent_routes.mcp_config_path =
+        o.mcp_config.empty() ? (fs::u8path(data_dir) / "mcp.json").u8string() : o.mcp_config;
     app.agent_routes.has_key = !o.api_key.empty();
     app.agent_routes.serves_network = !is_loopback_host(o.host);
     app.agent_routes.home =

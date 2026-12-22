@@ -673,11 +673,101 @@ void register_connect_routes(httplib::Server & svr, const AgentRouteDeps & d) {
 
 } // namespace
 
+// Settings > Tools of the Windows app (desktop/tools_server.h), for a browser on the network. The
+// app names its loopback tool server, with its key, in mcp.json as "phone"; these routes pass the
+// page's calls on to that server's /manage/* and answer what it answers. Behind the same access
+// check as every /api route. Without such a tool server, GET state says {"available": false}.
+struct ToolsEndpoint {
+    std::string origin; // http://127.0.0.1:<port>
+    std::string auth;   // the tool server's Authorization header
+};
+
+bool tools_endpoint(const std::string & mcp_config_path, ToolsEndpoint & out) {
+    if (mcp_config_path.empty()) return false;
+    std::ifstream in(fs::u8path(mcp_config_path), std::ios::binary);
+    if (!in) return false;
+    json cfg;
+    try {
+        cfg = json::parse(in);
+    } catch (const std::exception &) {
+        return false;
+    }
+    if (!cfg.is_object() || !cfg.contains("mcpServers") || !cfg["mcpServers"].is_object()) return false;
+    const json & servers = cfg["mcpServers"];
+    if (!servers.contains("phone") || !servers["phone"].is_object()) return false;
+    const json & p = servers["phone"];
+    if (!p.contains("url") || !p["url"].is_string()) return false;
+    std::string url = p["url"].get<std::string>();
+    const std::string prefix = "http://127.0.0.1:";
+    if (url.compare(0, prefix.size(), prefix) != 0) return false;
+    const size_t slash = url.find('/', prefix.size());
+    out.origin = slash == std::string::npos ? url : url.substr(0, slash);
+    if (out.origin.size() == prefix.size()) return false;
+    out.auth.clear();
+    if (p.contains("headers") && p["headers"].is_object() && p["headers"].contains("Authorization") &&
+        p["headers"]["Authorization"].is_string())
+        out.auth = p["headers"]["Authorization"].get<std::string>();
+    return true;
+}
+
+// Passes one call to the tool server. False when it could not be reached or did not answer.
+bool tools_forward(const ToolsEndpoint & e, const char * method, const char * path, const std::string & body,
+                   int & status, std::string & answer) {
+    httplib::Client cli(e.origin);
+    cli.set_connection_timeout(2, 0);
+    cli.set_read_timeout(30, 0);
+    httplib::Headers headers;
+    if (!e.auth.empty()) headers.emplace("Authorization", e.auth);
+    httplib::Result res = std::string(method) == "GET" ? cli.Get(path, headers)
+                                                      : cli.Post(path, headers, body, "application/json");
+    if (!res) return false;
+    status = res->status;
+    answer = res->body;
+    return true;
+}
+
+void register_tools_routes(httplib::Server & svr, const AgentRouteDeps & d) {
+    const std::string mcp_path = d.mcp_config_path;
+    svr.Get("/api/tools/state", [mcp_path](const httplib::Request &, httplib::Response & res) {
+        ToolsEndpoint e;
+        int status = 0;
+        std::string answer;
+        if (!tools_endpoint(mcp_path, e) || !tools_forward(e, "GET", "/manage/state", "", status, answer) || status != 200) {
+            send_json(res, json{{"available", false}});
+            return;
+        }
+        json state = json::parse(answer, nullptr, false);
+        if (!state.is_object()) {
+            send_json(res, json{{"available", false}});
+            return;
+        }
+        state["available"] = true;
+        send_json(res, state);
+    });
+    const auto forward = [mcp_path](const char * path) {
+        return [mcp_path, path](const httplib::Request & req, httplib::Response & res) {
+            ToolsEndpoint e;
+            int status = 0;
+            std::string answer;
+            if (!tools_endpoint(mcp_path, e)) return send_error(res, 404, "this server has no Tools settings", "no_tools");
+            if (!tools_forward(e, "POST", path, req.body, status, answer))
+                return send_error(res, 502, "the app's tool server did not answer", "tools_unreachable");
+            res.status = status;
+            res.set_content(answer, "application/json");
+        };
+    };
+    svr.Post("/api/tools/set", forward("/manage/set"));
+    svr.Post("/api/tools/import", forward("/manage/import"));
+    svr.Post("/api/tools/enable", forward("/manage/enable"));
+    svr.Post("/api/tools/delete", forward("/manage/delete"));
+}
+
 void register_agent_routes(httplib::Server & svr, const AgentRouteDeps & d) {
     register_conversation_routes(svr, d);
     register_workspace_routes(svr, d);
     register_schedule_routes(svr, d);
     register_connect_routes(svr, d);
+    register_tools_routes(svr, d);
 }
 
 ConnectFacts local_connect_facts(const AgentRouteDeps & d) {

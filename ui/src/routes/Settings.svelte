@@ -13,7 +13,6 @@
   import ToolsSettings from '../components/settings/ToolsSettings.svelte';
   import Updates from '../components/settings/Updates.svelte';
   import { desktopState } from '../stores/desktop.svelte';
-  import { desktopHas } from '../lib/desktop';
   import { t } from '../lib/text';
   import { router } from '../stores/router.svelte';
   import { server } from '../stores/server.svelte';
@@ -60,7 +59,7 @@
         <Appearance />
         {#if desktopState.present}<AppSettings />{/if}
         <Documents />
-        {#if desktopHas('toolsState')}<ToolsSettings />{/if}
+        <ToolsSettings />
         <VoiceSettings />
       {:else if section === 'providers'}
         <Providers />

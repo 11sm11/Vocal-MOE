@@ -2309,6 +2309,56 @@ bool ToolServer::start() {
         }
         res.set_content(d.handle(msg).dump(), "application/json");
     });
+    // Settings > Tools for a browser on the network (bmoe-server's /api/tools/*): the same calls
+    // the desktop window's bridge makes, behind the same key as /mcp. Loopback only, as above.
+    const auto manage_ok = [&d](const httplib::Request & req, httplib::Response & res) {
+        if (req.get_header_value("Authorization") != "Bearer " + d.key) {
+            res.status = 401;
+            return false;
+        }
+        return true;
+    };
+    ToolServer * const owner = this;
+    d.svr.Get("/manage/state", [owner, manage_ok](const httplib::Request & req, httplib::Response & res) {
+        if (!manage_ok(req, res)) return;
+        res.set_content(owner->state().dump(), "application/json");
+    });
+    d.svr.Post("/manage/set", [owner, manage_ok](const httplib::Request & req, httplib::Response & res) {
+        if (!manage_ok(req, res)) return;
+        try {
+            res.set_content(owner->set(parse_json(req.body)).dump(), "application/json");
+        } catch (const std::exception & e) {
+            res.status = 400;
+            res.set_content(json{{"error", e.what()}}.dump(), "application/json");
+        }
+    });
+    d.svr.Post("/manage/import", [owner, manage_ok](const httplib::Request & req, httplib::Response & res) {
+        if (!manage_ok(req, res)) return;
+        json b = parse_json(req.body);
+        if (b.is_discarded()) b = json::object();
+        const std::string text =
+            b.is_object() && b.contains("text") && b["text"].is_string() ? b["text"].get<std::string>() : req.body;
+        res.set_content(owner->import_tool(text).dump(), "application/json");
+    });
+    d.svr.Post("/manage/enable", [owner, manage_ok](const httplib::Request & req, httplib::Response & res) {
+        if (!manage_ok(req, res)) return;
+        json b = parse_json(req.body);
+        if (b.is_discarded()) b = json::object();
+        if (!b.is_object() || !b.contains("name") || !b["name"].is_string() || !b.contains("on") || !b["on"].is_boolean()) {
+            res.status = 400;
+            res.set_content(json{{"error", "expected a name and true or false"}}.dump(), "application/json");
+            return;
+        }
+        res.set_content(owner->set_enabled(b["name"].get<std::string>(), b["on"].get<bool>()).dump(), "application/json");
+    });
+    d.svr.Post("/manage/delete", [owner, manage_ok](const httplib::Request & req, httplib::Response & res) {
+        if (!manage_ok(req, res)) return;
+        json b = parse_json(req.body);
+        if (b.is_discarded()) b = json::object();
+        const std::string name =
+            b.is_object() && b.contains("name") && b["name"].is_string() ? b["name"].get<std::string>() : "";
+        res.set_content(owner->remove(name).dump(), "application/json");
+    });
     d.port = d.svr.bind_to_any_port("127.0.0.1");
     if (d.port <= 0) {
         d.port = 0;

@@ -1,10 +1,12 @@
 <script lang="ts">
   import { t } from '../../lib/text';
   // Settings > Tools, the Android app's (ToolsSettings.kt): what the model may use, how web search
-  // runs, and the tools it made or installed, with Import tool. Shown only in the Windows app,
-  // which keeps the settings and serves the tools (desktop/tools_server.h).
+  // runs, and the tools it made or installed, with Import tool. The Windows app keeps the settings
+  // and serves the tools (desktop/tools_server.h): its window reaches them through the desktop
+  // bridge, and a browser (on the network too) through the server's /api/tools/*.
   import { onMount } from 'svelte';
-  import { desktop } from '../../lib/desktop';
+  import { api } from '../../lib/api';
+  import { desktop, desktopHas } from '../../lib/desktop';
   import { addedDate, mayReach, readToolsState, TOOL_PROVIDERS, type ToolsPatch, type ToolsState } from '../../lib/tools';
 
   let s = $state<ToolsState | null>(null);
@@ -13,12 +15,33 @@
   let confirmDelete = $state<string | null>(null);
   let fileInput: HTMLInputElement | undefined = $state();
 
+  // The window's bridge when there is one; otherwise the server, which answers null when it has no tools.
+  const bridged = desktopHas('toolsState');
+
+  async function remote<T>(call: () => Promise<T>): Promise<T | null> {
+    try {
+      return await call();
+    } catch {
+      return null;
+    }
+  }
+
+  const calls = {
+    state: (): Promise<unknown> => (bridged ? desktop.toolsState() : remote(() => api.toolsState())),
+    set: (patch: ToolsPatch): Promise<unknown> => (bridged ? desktop.toolsSet(patch) : remote(() => api.toolsSet(patch))),
+    import: (text: string): Promise<{ ok: boolean; message: string } | null> =>
+      bridged ? desktop.toolsImport(text) : remote(() => api.toolsImport(text)),
+    enable: (name: string, on: boolean): Promise<unknown> =>
+      bridged ? desktop.toolsEnable(name, on) : remote(() => api.toolsEnable(name, on)),
+    remove: (name: string): Promise<unknown> => (bridged ? desktop.toolsDelete(name) : remote(() => api.toolsDelete(name))),
+  };
+
   async function refresh() {
-    s = readToolsState(await desktop.toolsState());
+    s = readToolsState(await calls.state());
   }
 
   async function change(patch: ToolsPatch) {
-    const next = readToolsState(await desktop.toolsSet(patch));
+    const next = readToolsState(await calls.set(patch));
     if (next) s = next;
     else await refresh();
   }
@@ -28,20 +51,20 @@
     const f = input.files?.[0];
     input.value = '';
     if (!f) return;
-    const r = await desktop.toolsImport(await f.text());
+    const r = await calls.import(await f.text());
     message = r?.message ?? t('tools.import.noAnswer');
     await refresh();
   }
 
   async function setEnabled(name: string, on: boolean) {
-    const next = readToolsState(await desktop.toolsEnable(name, on));
+    const next = readToolsState(await calls.enable(name, on));
     if (next) s = next;
   }
 
   async function remove(name: string) {
     confirmDelete = null;
     if (openTool === name) openTool = null;
-    const next = readToolsState(await desktop.toolsDelete(name));
+    const next = readToolsState(await calls.remove(name));
     if (next) s = next;
   }
 

@@ -31,6 +31,9 @@ struct AgentRouteDeps {
     bool serves_network = false;         // bound beyond loopback: other devices may reach it
     std::string home;                    // the user's home folder (platform::home_dir())
     std::function<int()> configured_ctx; // the context a load would serve, while none is loaded
+    // The MCP servers' config (<data>/mcp.json): names the Windows app's tool server, whose
+    // Settings > Tools bmoe-server passes on to a browser over /api/tools/*.
+    std::string mcp_config_path;
 };
 
 // The facts an agent's settings are written from, for an agent on this computer: this server's

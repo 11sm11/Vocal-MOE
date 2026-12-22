@@ -14,7 +14,6 @@ import {
   isProvider,
   isSkill,
   isTask,
-  isUpdateInfo,
   isWorkspace,
   type Backends,
   type ConnectList,
@@ -30,8 +29,6 @@ import {
   type Skill,
   type Task,
   type TaskDraft,
-  type UpdateDownloaded,
-  type UpdateInfo,
   type AgentCapabilities,
   isAgentCapabilities,
   type Workspace,
@@ -149,8 +146,4 @@ export const agentApi = {
   /** With `refresh`, the server reads the release feed from the network first (the first run does). */
   backends: (refresh = false) => request<Backends>('GET', refresh ? 'api/backends?refresh=1' : 'api/backends', undefined, isBackends),
   installBackend: (id: string) => request<unknown>('POST', `api/backends/${seg(id)}/install`),
-
-  update: () => request<UpdateInfo>('GET', 'api/update', undefined, isUpdateInfo),
-  downloadUpdate: () =>
-    request<UpdateDownloaded>('POST', 'api/update/download', undefined, (v): v is UpdateDownloaded => isObject(v) && typeof v.path === 'string'),
 };

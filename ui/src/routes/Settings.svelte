@@ -1,6 +1,6 @@
 <script lang="ts">
   // Settings (docs/screens.md, "Settings"): the UI's own (appearance, the desktop app), the saved
-  // providers, graphics backends and updates, every engine tunable a form offers, and Metrics. A link to one parameter (`#/settings/<key>`) opens the engine section on it.
+  // providers, graphics backends, every engine tunable a form offers, and Metrics. A link to one parameter (`#/settings/<key>`) opens the engine section on it.
   import AppSettings from '../components/settings/AppSettings.svelte';
   import Appearance from '../components/settings/Appearance.svelte';
   import Documents from '../components/settings/Documents.svelte';
@@ -11,7 +11,6 @@
   import Network from '../components/settings/Network.svelte';
   import Providers from '../components/settings/Providers.svelte';
   import ToolsSettings from '../components/settings/ToolsSettings.svelte';
-  import Updates from '../components/settings/Updates.svelte';
   import { desktopState } from '../stores/desktop.svelte';
   import { t } from '../lib/text';
   import { router } from '../stores/router.svelte';
@@ -65,7 +64,6 @@
         <Providers />
       {:else if section === 'system'}
         <Backends />
-        <Updates />
       {:else if section === 'engine'}
         <EngineSettings />
       {:else}

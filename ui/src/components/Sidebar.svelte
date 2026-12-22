@@ -27,6 +27,7 @@
     { route: 'tasks', icon: 'clock', key: 'nav.tasks' },
     { route: 'connect', icon: 'plug', key: 'nav.connect' },
     { route: 'settings', icon: 'gear', key: 'nav.settings' },
+    { route: 'about', icon: 'info', key: 'nav.about' },
   ];
 
   // Search conversations: opens the Conversations screen, which shows the matches.

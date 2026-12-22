@@ -1,6 +1,6 @@
 // Wire types for the agent (docs/agent.md) and the desktop app's server routes (docs/desktop-app.md):
-// conversations and their items, workspaces, skills, tasks, providers, connected apps, backend packs
-// and updates. Shapes and guards only, no behaviour. Fields the contracts leave open are typed open
+// conversations and their items, workspaces, skills, tasks, providers, connected apps, and backend
+// packs. Shapes and guards only, no behaviour. Fields the contracts leave open are typed open
 // (a state the UI does not know yet is shown as its word, never dropped).
 import { isObject } from './guards';
 
@@ -253,20 +253,6 @@ export interface Backends {
   feed_error?: string;
 }
 
-export interface UpdateInfo {
-  current: string;
-  latest: string;
-  /** A newer release is out, whether or not this build can download it. */
-  available: boolean;
-  notes?: string;
-  /** This build's installer in the feed; null where the release ships none for it. */
-  installer?: { url: string; sha256: string; size: number; file: string } | null;
-}
-export interface UpdateDownloaded {
-  /** The checked installer, for `bmoeDesktop.applyUpdate`. */
-  path: string;
-}
-
 const isStr = (v: unknown): v is string => typeof v === 'string';
 
 const ITEM_KINDS = new Set(['user', 'assistant', 'tool', 'notice']);
@@ -394,7 +380,6 @@ export const isConnectList = (v: unknown): v is ConnectList =>
   isObject(v) && typeof v.local === 'boolean' && Array.isArray(v.clients) && v.clients.every(isConnectClient);
 export const isConnectResult = (v: unknown): v is ConnectResult => isObject(v) && isStr(v.state) && Array.isArray(v.files);
 export const isBackends = (v: unknown): v is Backends => isObject(v) && Array.isArray(v.packs);
-export const isUpdateInfo = (v: unknown): v is UpdateInfo => isObject(v) && typeof v.available === 'boolean';
 
 /** A wire time as milliseconds since the epoch; NaN when there is none. Seconds and ISO both read. */
 export function timeMs(t: WireTime): number {

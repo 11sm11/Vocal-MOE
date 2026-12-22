@@ -10,6 +10,7 @@
   import ModelCard from './components/ModelCard.svelte';
   import Sidebar from './components/Sidebar.svelte';
   import StatusBar from './components/StatusBar.svelte';
+  import About from './routes/About.svelte';
   import Connect from './routes/Connect.svelte';
   import Conversation from './routes/Conversation.svelte';
   import Conversations from './routes/Conversations.svelte';
@@ -167,6 +168,8 @@
         <Models />
       {:else if router.route === 'settings'}
         <Settings />
+      {:else if router.route === 'about'}
+        <About />
       {:else if router.route === 'skills'}
         <Skills />
       {:else if router.route === 'tasks'}

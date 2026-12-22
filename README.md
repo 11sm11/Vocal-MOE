@@ -5,7 +5,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0"></a>
   <img src="https://img.shields.io/badge/Android-10%2B%20·%20arm64-3ddc84" alt="Android 10+, arm64">
-  <img src="https://img.shields.io/badge/status-beta%201.21-orange" alt="Beta">
+  <img src="https://img.shields.io/badge/status-beta%201.22-orange" alt="Beta">
   <a href="https://github.com/Helldez/BigMoeOnEdge"><img src="https://img.shields.io/badge/fork%20of-BigMoeOnEdge-555" alt="Fork of BigMoeOnEdge"></a>
 </p>
 
@@ -61,6 +61,15 @@ Vocal MOE adds voice to DarkProof Intelligence: talk to the AI and hear it answe
 This APK is a debug build, so Android will warn that it comes from an unknown source when you install it.
 To build it yourself, fork this repo, enable Actions, and run the **ci** workflow; the APK appears
 under the run's Artifacts. Details of the changes are in [DARKPROOF.md](DARKPROOF.md).
+
+## What's new in beta 1.22
+
+- **About tab (beta 1.22):** a new **About** tab at the bottom of the sidebar, below Settings. It gives
+  a short overview of the app, links to Vocal MOE Remote, the Vocal MOE repo, Sherpa-ONNX / SherpaTTS
+  and Whisper, lists the BigMoe engine specs, and has a Help section: how to set up, how to use the
+  app, how to make skills and tasks, and the custom tool JSON format with a copyable example.
+- **Updates section removed (beta 1.22):** the leftover "Check for updates" section from BigMoeOnEdge
+  is gone from Settings, and the Settings tab is now called "Graphics".
 
 ## What's new in beta 1.21
 
@@ -266,7 +275,7 @@ Every one of those calls appears as a card in the chat that you can open.
 
 **Download:** get [`vocal-moe-beta-1.20.apk`](https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.20/vocal-moe-beta-1.20.apk)
 from the [latest release](https://github.com/11sm11/Vocal-MOE/releases/tag/beta-1.20).
-For Windows, get [`Vocal-MOE-beta-1.21-windows-x86_64-setup.exe`](https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.21/Vocal-MOE-beta-1.21-windows-x86_64-setup.exe).
+For Windows, get [`Vocal-MOE-beta-1.22-windows-x86_64-setup.exe`](https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.22/Vocal-MOE-beta-1.22-windows-x86_64-setup.exe).
 Open the APK on the phone and allow installing from your browser or file manager when Android asks.
 Later releases install over it and keep your models and chats. Vocal MOE has its own app id, so it
 installs beside an earlier DarkProof Intelligence build instead of replacing it.

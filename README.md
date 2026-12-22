@@ -5,7 +5,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0"></a>
   <img src="https://img.shields.io/badge/Android-10%2B%20·%20arm64-3ddc84" alt="Android 10+, arm64">
-  <img src="https://img.shields.io/badge/status-beta%201.16-orange" alt="Beta">
+  <img src="https://img.shields.io/badge/status-beta%201.20-orange" alt="Beta">
   <a href="https://github.com/Helldez/BigMoeOnEdge"><img src="https://img.shields.io/badge/fork%20of-BigMoeOnEdge-555" alt="Fork of BigMoeOnEdge"></a>
 </p>
 
@@ -26,9 +26,9 @@ searches the web and calls its tools; offline, the model and everything it knows
 the phone alone.
 
 <p align="center">
-  <a href="https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.16/vocal-moe-beta-1.16.apk"><img src="https://img.shields.io/badge/Download-latest%20APK-2ea44f?style=for-the-badge&logo=android&logoColor=white" height="44" alt="Download latest APK"></a>
+  <a href="https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.20/vocal-moe-beta-1.20.apk"><img src="https://img.shields.io/badge/Download-latest%20APK-2ea44f?style=for-the-badge&logo=android&logoColor=white" height="44" alt="Download latest APK"></a>
   <br>
-  <sub>Android 10+ · arm64 · <a href="https://github.com/11sm11/Vocal-MOE/releases/tag/beta-1.16">release notes</a></sub>
+  <sub>Android 10+ · arm64 · <a href="https://github.com/11sm11/Vocal-MOE/releases/tag/beta-1.20">release notes</a></sub>
 </p>
 
 > **Vocal MOE is a fork of [DarkProof Intelligence](https://github.com/actudoran8-source/DarkProof-Intelligence),
@@ -42,9 +42,9 @@ the phone alone.
 Vocal MOE adds voice to DarkProof Intelligence: talk to the AI and hear it answer, all from the chat screen.
 
 <p align="center">
-  <a href="https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.16/vocal-moe-beta-1.16.apk"><img src="https://img.shields.io/badge/Download-Voice%20APK-2ea44f?style=for-the-badge&logo=android&logoColor=white" height="44" alt="Download the Voice APK"></a>
+  <a href="https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.20/vocal-moe-beta-1.20.apk"><img src="https://img.shields.io/badge/Download-Voice%20APK-2ea44f?style=for-the-badge&logo=android&logoColor=white" height="44" alt="Download the Voice APK"></a>
   <br>
-  <sub>Pre-release · beta 1.16 · <a href="https://github.com/11sm11/Vocal-MOE/releases/tag/beta-1.16">release notes</a></sub>
+  <sub>Pre-release · beta 1.20 · <a href="https://github.com/11sm11/Vocal-MOE/releases/tag/beta-1.20">release notes</a></sub>
 </p>
 
 - **Read-aloud replies.** Tap the speaker to hear any answer spoken.
@@ -61,6 +61,18 @@ Vocal MOE adds voice to DarkProof Intelligence: talk to the AI and hear it answe
 This APK is a debug build, so Android will warn that it comes from an unknown source when you install it.
 To build it yourself, fork this repo, enable Actions, and run the **ci** workflow; the APK appears
 under the run's Artifacts. Details of the changes are in [DARKPROOF.md](DARKPROOF.md).
+
+## What's new in beta 1.20
+
+- **Full remote access (beta 1.19):** a remote browser signed in with the API key can do everything
+  the person at the computer can. The API key is still required.
+- **Conversations tab (beta 1.19):** the sidebar starts with "Who's chatting?" and the Mine / All /
+  person pills, then New conversation and Search conversations, then a **Conversations** tab above
+  Wizard, Models, Skills, Tasks, Server & apps and Settings. The tab lists the conversations of the
+  selected person, and Search conversations opens it with the results.
+- **Settings › Tools from remote browsers (beta 1.20):** the server passes Settings › Tools on to
+  browsers on the network through `/api/tools/*`, behind the API key, so a remote browser can see
+  and change the tool settings too.
 
 ## Quick tour: chat, web search, Stop (recorded live)
 
@@ -245,9 +257,10 @@ Every one of those calls appears as a card in the chat that you can open.
 
 > Vocal MOE is in **beta** and not on Google Play yet (closed testing comes first).
 
-**Download:** get [`vocal-moe-beta-1.16.apk`](https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.16/vocal-moe-beta-1.16.apk)
-from the [latest release](https://github.com/11sm11/Vocal-MOE/releases/tag/beta-1.16),
-open it on the phone and allow installing from your browser or file manager when Android asks.
+**Download:** get [`vocal-moe-beta-1.20.apk`](https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.20/vocal-moe-beta-1.20.apk)
+from the [latest release](https://github.com/11sm11/Vocal-MOE/releases/tag/beta-1.20).
+For Windows, get [`Vocal-MOE-beta-1.20-windows-x86_64-setup.exe`](https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.20/Vocal-MOE-beta-1.20-windows-x86_64-setup.exe).
+Open the APK on the phone and allow installing from your browser or file manager when Android asks.
 Later releases install over it and keep your models and chats. Vocal MOE has its own app id, so it
 installs beside an earlier DarkProof Intelligence build instead of replacing it.
 

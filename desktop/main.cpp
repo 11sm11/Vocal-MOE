@@ -122,6 +122,7 @@ public:
           updates_dir_((fs::u8path(data_dir_) / "updates").u8string()),
           log_path_((fs::u8path(data_dir_) / "logs" / "server.log").u8string()),
           key_path_((fs::u8path(data_dir_) / kNetworkKeyFile).u8string()),
+          chat_key_path_((fs::u8path(data_dir_) / kChatKeyFile).u8string()),
           port_path_((fs::u8path(data_dir_) / kServerPortFile).u8string()),
           sup_(log_path_, [this](int status) { serial_.post([this, status] { on_server_exit(status); }); }) {
         std::string warning;
@@ -212,8 +213,12 @@ private:
         const ServerLaunch launch =
             server_launch((exe / os::kServerExecutable).u8string(), os::resources_dir(), opt_.data_dir, prefs().port,
                           port_path_, server::platform::current_pid(), network ? key_path_ : "", opt_.server_args);
+        // The chat password, when one is set, goes beside the network key the same way.
+        ServerLaunch with_chat = launch;
+        if (network && !read_chat_key(chat_key_path_).empty())
+            with_chat.args.insert(with_chat.args.end(), {"--chat-key-file", chat_key_path_});
         int port = 0;
-        if (!sup_.start(launch, port_path_, port, err)) {
+        if (!sup_.start(with_chat, port_path_, port, err)) {
             if (!quitting_)
                 show_error("The engine's server did not start",
                            err +
@@ -276,7 +281,9 @@ private:
         json addresses = json::array();
         for (const std::string & ip : server::platform::lan_addresses())
             addresses.push_back("http://" + ip + ":" + std::to_string(port_.load()));
-        return json{{"addresses", addresses}, {"key", network_key(key_path_, false, err)}};
+        return json{{"addresses", addresses},
+                    {"key", network_key(key_path_, false, err)},
+                    {"chatPassword", read_chat_key(chat_key_path_)}};
     }
 
     json info() {
@@ -382,6 +389,21 @@ private:
             if (prefs().serve_on_network) serial_.post([this] { start_server(); });
             return json(true);
         });
+        // The chat password (Vocal MOE Remote): saved beside the network key; a change restarts the
+        // server, as a new network key does. "" clears it.
+        bind("setChatPassword", [this](const json & a) {
+            std::string key = arg_string(a, 0);
+            const size_t b = key.find_first_not_of(" \t");
+            key = b == std::string::npos ? "" : key.substr(b, key.find_last_not_of(" \t") - b + 1);
+            if (key.find_first_of("\r\n") != std::string::npos) throw std::runtime_error("the chat password must be one line");
+            if (key.size() > 200) throw std::runtime_error("the chat password is longer than 200 bytes");
+            std::string err;
+            if (!key.empty() && key == network_key(key_path_, false, err))
+                throw std::runtime_error("the chat password must differ from the API key");
+            if (!write_chat_key(chat_key_path_, key, err)) throw std::runtime_error(err);
+            if (prefs().serve_on_network) serial_.post([this] { start_server(); });
+            return json(true);
+        });
 #ifdef _WIN32
         // Settings > Tools, and the approval of a tool the model wants to add.
         bind("toolsState", [this](const json &) { return tools_ ? tools_->state() : json(); });
@@ -416,7 +438,7 @@ private:
 
     webview::webview & w_;
     Options opt_;
-    std::string data_dir_, prefs_path_, updates_dir_, log_path_, key_path_, port_path_;
+    std::string data_dir_, prefs_path_, updates_dir_, log_path_, key_path_, chat_key_path_, port_path_;
     std::mutex m_;
     DesktopPrefs prefs_;
     std::string notice_;

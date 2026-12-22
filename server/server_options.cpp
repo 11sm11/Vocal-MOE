@@ -186,6 +186,20 @@ const std::vector<ServerOption> & server_options() {
                      "listen beyond loopback with no key, on a network you trust",
                      on(&Options::no_api_key, true),
                      nullptr});
+        r.push_back({{flag::chat_key},
+                     V::Text,
+                     "--chat-key PASSWORD",
+                     "a chat password beside the API key: it opens the chat routes only\n"
+                     "(/api/info, /api/events, /api/conversations), for Vocal MOE Remote.\n"
+                     "Other local users can read a command line: prefer --chat-key-file",
+                     set(&Options::chat_key),
+                     nullptr});
+        r.push_back({{flag::chat_key_file},
+                     V::Path,
+                     "--chat-key-file PATH",
+                     "the same, with the chat password read from PATH (trailing newline ignored)",
+                     set(&Options::chat_key_file),
+                     nullptr});
         r.push_back({{"--models-only"},
                      V::None,
                      "--models-only",
@@ -407,6 +421,21 @@ int parse_args(int argc, char ** argv, Options & o) {
             std::fprintf(stderr, "bmoe-server: %s\n", err.c_str());
             return 2;
         }
+    }
+    if (!o.chat_key_file.empty()) {
+        if (!o.chat_key.empty()) {
+            std::fprintf(stderr, "bmoe-server: --chat-key and --chat-key-file are alternatives; choose one\n");
+            return 2;
+        }
+        std::string err;
+        if (!read_api_key_file(o.chat_key_file, o.chat_key, err)) {
+            std::fprintf(stderr, "bmoe-server: %s\n", err.c_str());
+            return 2;
+        }
+    }
+    if (!o.chat_key.empty() && o.chat_key == o.api_key) {
+        std::fprintf(stderr, "bmoe-server: the chat password must differ from the API key\n");
+        return 2;
     }
     return -1;
 }

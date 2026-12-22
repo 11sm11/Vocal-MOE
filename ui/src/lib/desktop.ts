@@ -15,6 +15,8 @@ export interface DesktopPrefs {
 export interface DesktopNetwork {
   addresses: string[];
   key: string;
+  /** The chat password for Vocal MOE Remote, "" when none is set (apps that have one). */
+  chatPassword?: string;
 }
 
 export interface DesktopInfo {
@@ -34,6 +36,7 @@ export interface DesktopBridge {
   setPrefs(prefs: DesktopPrefs): unknown;
   restartServer(): unknown;
   newNetworkKey(): unknown;
+  setChatPassword?(password: string): unknown;
   applyUpdate(path: string): unknown;
   // The Windows app's tools (lib/tools); an older app, or another system, has none of these.
   toolsState(): ToolsState | null | Promise<ToolsState | null>;
@@ -44,7 +47,7 @@ export interface DesktopBridge {
   toolsDelete(name: string): ToolsState | Promise<ToolsState>;
 }
 
-const CALLS: (keyof DesktopBridge)[] = ['info', 'pickFolder', 'pickFile', 'notify', 'openExternal', 'setPrefs', 'restartServer', 'newNetworkKey', 'applyUpdate', 'toolsState', 'toolsSet', 'toolsAnswer', 'toolsImport', 'toolsEnable', 'toolsDelete'];
+const CALLS: (keyof DesktopBridge)[] = ['info', 'pickFolder', 'pickFile', 'notify', 'openExternal', 'setPrefs', 'restartServer', 'newNetworkKey', 'setChatPassword', 'applyUpdate', 'toolsState', 'toolsSet', 'toolsAnswer', 'toolsImport', 'toolsEnable', 'toolsDelete'];
 
 /** Whether the app has this call: an older one may not. */
 export const desktopHas = (name: keyof DesktopBridge, scope: unknown = globalThis): boolean =>
@@ -94,6 +97,9 @@ export const desktop = {
     await call('restartServer', [], scope);
     return true;
   },
+  /** Sets the chat password (Vocal MOE Remote), "" to clear it; the app restarts its server with it. */
+  setChatPassword: async (password: string, scope: unknown = globalThis) =>
+    (await call<boolean>('setChatPassword', [password], scope)) === true,
   /** A new network key; the app restarts its server with it. False in a browser. */
   newNetworkKey: async (scope: unknown = globalThis) => (await call<boolean>('newNetworkKey', [], scope)) === true,
   applyUpdate: async (path: string, scope: unknown = globalThis) => {

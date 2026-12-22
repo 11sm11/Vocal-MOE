@@ -5,7 +5,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0"></a>
   <img src="https://img.shields.io/badge/Android-10%2B%20·%20arm64-3ddc84" alt="Android 10+, arm64">
-  <img src="https://img.shields.io/badge/status-beta%201.20-orange" alt="Beta">
+  <img src="https://img.shields.io/badge/status-beta%201.21-orange" alt="Beta">
   <a href="https://github.com/Helldez/BigMoeOnEdge"><img src="https://img.shields.io/badge/fork%20of-BigMoeOnEdge-555" alt="Fork of BigMoeOnEdge"></a>
 </p>
 
@@ -61,6 +61,13 @@ Vocal MOE adds voice to DarkProof Intelligence: talk to the AI and hear it answe
 This APK is a debug build, so Android will warn that it comes from an unknown source when you install it.
 To build it yourself, fork this repo, enable Actions, and run the **ci** workflow; the APK appears
 under the run's Artifacts. Details of the changes are in [DARKPROOF.md](DARKPROOF.md).
+
+## What's new in beta 1.21
+
+- **Optional chat password (beta 1.21):** under Settings › Serve on the network, you can set a short
+  chat password for Vocal MOE Remote. It lets the companion app chat (`/api/info`, `/api/events` and
+  plain conversations) without full server access; settings, tools, models, skills, tasks and server
+  controls still need the admin API key. Blank means the API key only.
 
 ## What's new in beta 1.20
 
@@ -259,7 +266,7 @@ Every one of those calls appears as a card in the chat that you can open.
 
 **Download:** get [`vocal-moe-beta-1.20.apk`](https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.20/vocal-moe-beta-1.20.apk)
 from the [latest release](https://github.com/11sm11/Vocal-MOE/releases/tag/beta-1.20).
-For Windows, get [`Vocal-MOE-beta-1.20-windows-x86_64-setup.exe`](https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.20/Vocal-MOE-beta-1.20-windows-x86_64-setup.exe).
+For Windows, get [`Vocal-MOE-beta-1.21-windows-x86_64-setup.exe`](https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.21/Vocal-MOE-beta-1.21-windows-x86_64-setup.exe).
 Open the APK on the phone and allow installing from your browser or file manager when Android asks.
 Later releases install over it and keep your models and chats. Vocal MOE has its own app id, so it
 installs beside an earlier DarkProof Intelligence build instead of replacing it.

@@ -122,6 +122,7 @@ void register_guards(httplib::Server & svr, const Options & o) {
     AccessPolicy policy;
     policy.loopback = is_loopback_host(o.host);
     policy.api_key = o.api_key;
+    policy.chat_key = o.chat_key;
     policy.origins = {"http://127.0.0.1:" + std::to_string(o.port), "http://localhost:" + std::to_string(o.port),
                       "http://[::1]:" + std::to_string(o.port)};
     policy.origins.insert(o.allow_origins.begin(), o.allow_origins.end());

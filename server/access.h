@@ -20,6 +20,7 @@ struct AccessPolicy {
     bool loopback = true;          // bound to a loopback address: only loopback host names are answered
     std::set<std::string> origins; // browser origins the API answers to: the UI's own, and --allow-origin
     std::string api_key;           // required on every API request but a read of /health; empty means none
+    std::string chat_key;          // optional chat password (--chat-key): opens the chat routes only
 };
 
 // What one request shows. Headers are passed as received; an absent one is "".
@@ -80,6 +81,16 @@ const LocalOnlyRoute * local_only_route(const std::string & method, const std::s
 
 AccessDecision check_access(const AccessPolicy & policy, const RequestFacts & req);
 
+// The routes the chat password opens: reads of /api/info and /api/events, and the conversation
+// routes a chat client uses (list, create, read, change, delete, messages, edit, system, stop).
+// Not /api/conversations/<id>/file or /approval, and nothing else.
+bool is_chat_route(const std::string & method, const std::string & path);
+
+// Whether the chat password, not the API key, let the request on this thread through (set by the
+// guard in front of every request): the conversation handlers then keep it to plain chat.
+bool chat_tier_request();
+void set_chat_tier_request(bool on);
+
 // Why the server may not start with these launch options, or "" when it may. Listening beyond
 // loopback without a key is refused unless asked for by name (`no_api_key`).
 std::string launch_refusal(const std::string & bind_host, const std::string & api_key, bool no_api_key);
@@ -105,6 +116,9 @@ Locality agent_route_locality(const std::string & path);
 
 // The code a local-only refusal carries (403).
 inline constexpr const char * k_local_only_code = "local_only";
+
+// The code a chat-password refusal carries (403): the route needs the admin API key.
+inline constexpr const char * k_chat_only_code = "chat_only";
 
 // The model path a client named, as the path the engine will open: canonical, symbolic links and
 // `..` resolved, and inside one of `roots` - the folders whose models the server lists. A relative

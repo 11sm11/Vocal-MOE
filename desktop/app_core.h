@@ -24,6 +24,8 @@ inline constexpr const char * kPrefsFile = "desktop.json";
 // The key other devices use while the server serves the network, beside the preferences, readable
 // by this user only. A file, so it never appears on a command line.
 inline constexpr const char * kNetworkKeyFile = "network-key";
+// The optional chat password (Vocal MOE Remote), beside the network key; absent means none.
+inline constexpr const char * kChatKeyFile = "chat-key";
 // Where the server writes the port it took (--port-file), beside the preferences.
 inline constexpr const char * kServerPortFile = "server.port";
 
@@ -73,6 +75,11 @@ std::string new_network_key();
 // The key in `path`, made and written there (this user only) when there is none or `replace` is
 // set. "" with `err` when it could not be written.
 std::string network_key(const std::string & path, bool replace, std::string & err);
+
+// The chat password in the file at path, "" when there is none. write_chat_key stores key there
+// (this user only), or removes the file when key is ""; false with err when it could not.
+std::string read_chat_key(const std::string & path);
+bool write_chat_key(const std::string & path, const std::string & key, std::string & err);
 
 // What the server is started with: `server_path` is bmoe-server beside the app; `preferred_port` is
 // the port the person chose (0: the server's default), which the server takes or, when it is in use,

@@ -3,12 +3,17 @@
   // behind a key, so another computer or a phone uses this engine as an OpenAI-compatible server.
   // The same card as the phones'; the app restarts its server on every change.
   import { desktopState } from '../../stores/desktop.svelte';
+  import { desktopHas } from '../../lib/desktop';
   import { copier } from '../../lib/clipboard';
   import { t } from '../../lib/text';
 
   let open = $state(false);
   let showKey = $state(false);
   let busy = $state(false);
+  let chatDraft = $state<string | null>(null);
+  let chatSupported = $derived(desktopHas('setChatPassword'));
+  let chatSaved = $derived(desktopState.info?.network?.chatPassword ?? '');
+  let chatValue = $derived(chatDraft ?? chatSaved);
   let copied = $state('');
 
   let on = $derived(desktopState.prefs.serveOnNetwork === true);
@@ -30,6 +35,16 @@
     busy = true;
     try {
       await desktopState.newNetworkKey();
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function saveChat(value: string) {
+    busy = true;
+    try {
+      await desktopState.setChatPassword(value.trim());
+      chatDraft = null;
     } finally {
       busy = false;
     }
@@ -73,6 +88,25 @@
       <button type="button" onclick={() => copy(key)} disabled={!key}>{copied === key && key ? t('network.copied') : t('network.copy')}</button>
       <button type="button" onclick={newKey} disabled={busy}>{t('network.newKey')}</button>
     </div>
+    {#if chatSupported}
+      <h3>{t('network.chatPassword')}</h3>
+      <div class="row">
+        <input
+          type="text"
+          class="big"
+          autocomplete="off"
+          spellcheck="false"
+          aria-label={t('network.chatPassword')}
+          placeholder={t('network.chatPassword.placeholder')}
+          value={chatValue}
+          disabled={busy}
+          oninput={(e) => (chatDraft = e.currentTarget.value)}
+        />
+        <button type="button" onclick={() => saveChat(chatValue)} disabled={busy || chatValue.trim() === chatSaved}>{t('network.save')}</button>
+        <button type="button" onclick={() => saveChat('')} disabled={busy || !chatSaved}>{t('network.clear')}</button>
+      </div>
+      <p class="muted small">{t('network.chatPassword.help')}</p>
+    {/if}
     {#if addresses.length}<p class="muted small">{t('network.client', { url: `${addresses[0]}/v1` })}</p>{/if}
     <p class="warn-text small">{t('network.unencrypted')}</p>
   {/if}

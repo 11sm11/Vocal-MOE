@@ -1683,6 +1683,71 @@ static void access_tests() {
         check(check_access(keyed, x).status == 403, "a foreign origin is refused before the key is looked at");
     }
 
+    {
+        // The chat password: the chat routes only, beside the admin API key.
+        AccessPolicy both = local;
+        both.api_key = "s3cret";
+        both.chat_key = "family";
+        auto with = [&](const char * method, const char * path, const char * bearer) {
+            RequestFacts f = req(method, path);
+            if (std::string(method) != "GET") f.content_type = "application/json";
+            if (bearer) f.authorization = std::string("Bearer ") + bearer;
+            return f;
+        };
+        for (const char * path : {"/api/info", "/api/events", "/api/conversations", "/api/tools/state", "/api/models",
+                                  "/api/skills", "/api/tasks", "/api/config"}) {
+            check(check_access(both, with("GET", path, "s3cret")).allowed(),
+                  std::string("the admin API key opens ") + path);
+        }
+        check(check_access(both, with("PUT", "/api/config", "s3cret")).allowed(), "and admin writes");
+        for (const auto & [m, path] : {std::pair{"GET", "/api/info"}, std::pair{"GET", "/api/events"},
+                                      std::pair{"GET", "/api/conversations"}, std::pair{"POST", "/api/conversations"},
+                                      std::pair{"GET", "/api/conversations/c1"}, std::pair{"PATCH", "/api/conversations/c1"},
+                                      std::pair{"DELETE", "/api/conversations/c1"},
+                                      std::pair{"POST", "/api/conversations/c1/messages"},
+                                      std::pair{"POST", "/api/conversations/c1/edit"},
+                                      std::pair{"GET", "/api/conversations/c1/system"},
+                                      std::pair{"POST", "/api/conversations/c1/stop"}}) {
+            const AccessDecision d = check_access(both, with(m, path, "family"));
+            check(d.allowed() && chat_tier_request(), std::string("the chat password opens ") + m + " " + path);
+        }
+        RequestFacts x = with("GET", "/api/info", nullptr);
+        x.x_api_key = "family";
+        check(check_access(both, x).allowed() && chat_tier_request(), "the chat password is taken as X-Api-Key too");
+        for (const auto & [m, path] : {std::pair{"GET", "/api/tools/state"}, std::pair{"GET", "/api/models"},
+                                      std::pair{"GET", "/api/skills"}, std::pair{"GET", "/api/tasks"},
+                                      std::pair{"GET", "/api/config"}, std::pair{"PUT", "/api/config"},
+                                      std::pair{"GET", "/api/workspaces"}, std::pair{"GET", "/api/agent"},
+                                      std::pair{"POST", "/api/session/load"}, std::pair{"GET", "/v1/models"},
+                                      std::pair{"GET", "/api/conversations/c1/file"},
+                                      std::pair{"POST", "/api/conversations/c1/approval"},
+                                      std::pair{"GET", "/api/system-prompts"}}) {
+            const AccessDecision d = check_access(both, with(m, path, "family"));
+            check(d.status == 403 && d.code == "chat_only" && !chat_tier_request(),
+                  std::string("the chat password gets 403 chat_only on ") + m + " " + path);
+        }
+        check(check_access(both, with("GET", "/api/info", "wrong")).status == 401, "a wrong password or key is 401");
+        check(check_access(both, with("GET", "/api/info", nullptr)).status == 401, "no password or key is 401");
+        check(check_access(both, with("GET", "/api/models", "wrong")).status == 401, "a wrong key on an admin route is 401");
+        check(check_access(both, with("GET", "/api/info", "s3cret")).allowed() && !chat_tier_request(),
+              "the admin key is not the chat tier");
+        AccessPolicy same = both;
+        same.chat_key = "s3cret";
+        check(check_access(same, with("GET", "/api/models", "s3cret")).allowed(),
+              "a chat password equal to the API key never narrows the API key");
+
+        AccessPolicy none = local;
+        none.api_key = "s3cret";
+        check(check_access(none, with("GET", "/api/models", "family")).status == 401 &&
+                  check_access(none, with("GET", "/api/info", "family")).status == 401 &&
+                  check_access(none, with("GET", "/api/info", "s3cret")).allowed() &&
+                  check_access(none, with("GET", "/api/info", nullptr)).status == 401,
+              "with no chat password set, only the API key opens the API, as before");
+        check(!is_chat_route("POST", "/api/info") && !is_chat_route("GET", "/api/conversations/c1/messages") &&
+                  !is_chat_route("GET", "/api/conversations/") && !is_chat_route("GET", "/api/conversations/c1/stop/x"),
+              "chat routes are matched by method and exact shape");
+    }
+
     check(launch_refusal("127.0.0.1", "", false).empty() && launch_refusal("localhost", "", false).empty() &&
               launch_refusal("::1", "", false).empty(),
           "loopback needs no key");

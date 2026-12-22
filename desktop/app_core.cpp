@@ -133,6 +133,40 @@ std::string network_key(const std::string & path, bool replace, std::string & er
     return key;
 }
 
+std::string read_chat_key(const std::string & path) {
+    std::ifstream in(fs::u8path(path), std::ios::binary);
+    std::string key;
+    if (in) std::getline(in, key);
+    while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back();
+    return key;
+}
+
+bool write_chat_key(const std::string & path, const std::string & key, std::string & err) {
+    std::error_code ec;
+    if (key.empty()) {
+        fs::remove(fs::u8path(path), ec);
+        if (ec) err = "could not remove " + path + ": " + ec.message();
+        return !ec;
+    }
+    fs::create_directories(fs::u8path(path).parent_path(), ec);
+    const fs::path tmp = fs::u8path(path + ".tmp");
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out << key << "\n";
+        if (!out) {
+            err = "could not write " + tmp.u8string();
+            return false;
+        }
+    }
+    fs::permissions(tmp, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, ec);
+    fs::rename(tmp, fs::u8path(path), ec);
+    if (ec) {
+        err = "could not replace " + path + ": " + ec.message();
+        return false;
+    }
+    return true;
+}
+
 std::string server_origin(int port) {
     return "http://127.0.0.1:" + std::to_string(port);
 }
@@ -214,7 +248,7 @@ std::string bridge_script() {
     return R"JS((function () {
   if (window.bmoeDesktop) return;
   var api = {};
-  ['info', 'pickFolder', 'pickFile', 'notify', 'openExternal', 'setPrefs', 'restartServer', 'newNetworkKey', 'applyUpdate',
+  ['info', 'pickFolder', 'pickFile', 'notify', 'openExternal', 'setPrefs', 'restartServer', 'newNetworkKey', 'setChatPassword', 'applyUpdate',
    'toolsState', 'toolsSet', 'toolsAnswer', 'toolsImport', 'toolsEnable', 'toolsDelete'].forEach(function (n) {
     api[n] = function () { return window['__bmoe_' + n].apply(null, arguments); };
   });

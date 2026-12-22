@@ -49,6 +49,33 @@ bool refuse_chat_only(const AgentRouteDeps & d, httplib::Response & res) {
     return true;
 }
 
+// The chat password (access.h, chat_tier_request) is plain chat: conversations that reach this
+// computer's files or a saved provider (a workspace, another agent, another route) stay behind the
+// admin API key, and so does giving a conversation one of those or the "full" mode.
+bool chat_hidden(const json & conv) {
+    return chat_tier_request() &&
+           (conv.value("workspace", json(nullptr)).is_string() || conv.value("route", std::string("local")) != "local" ||
+            conv.value("agent", std::string(k_builtin_agent)) != k_builtin_agent);
+}
+
+bool chat_hidden_id(const AgentRouteDeps & d, const std::string & id) {
+    json conv;
+    return chat_tier_request() && d.store->conversation(id, conv) && chat_hidden(conv);
+}
+
+bool chat_may_not_set(const json & fields) {
+    return chat_tier_request() &&
+           ((fields.contains("workspace") && !fields["workspace"].is_null()) ||
+            (fields.contains("route") && fields["route"] != "local") ||
+            (fields.contains("mode") && fields["mode"] == "full") ||
+            (fields.contains("agent") && fields["agent"] != k_builtin_agent));
+}
+
+void refuse_chat_tier(httplib::Response & res) {
+    send_error(res, 403, "this password only allows chat access; the admin API key is required for server controls",
+               k_chat_only_code);
+}
+
 void refuse_remote(httplib::Response & res) {
     send_error(res, 403,
                "only a client on this computer may do this: it reaches this computer's files, processes or keys",
@@ -218,7 +245,14 @@ void register_conversation_routes(httplib::Server & svr, const AgentRouteDeps & 
 
     // ---- conversations ----
     svr.Get("/api/conversations", [&d](const httplib::Request & /*req*/, httplib::Response & res) {
-        send_json(res, d.agent->list_conversations());
+        json list = d.agent->list_conversations();
+        if (chat_tier_request() && list.is_array()) {
+            json kept = json::array();
+            for (json & c : list)
+                if (!chat_hidden(c)) kept.push_back(std::move(c));
+            list = std::move(kept);
+        }
+        send_json(res, list);
     });
     svr.Post("/api/conversations", [&d](const httplib::Request & req, httplib::Response & res) {
         json body;
@@ -227,6 +261,7 @@ void register_conversation_routes(httplib::Server & svr, const AgentRouteDeps & 
         std::string err;
         if (!read_conversation_fields(body, *d.store, *d.agent, fields, err))
             return send_error(res, 400, err, "invalid_request");
+        if (chat_may_not_set(fields)) return refuse_chat_tier(res);
         if (fields.value("agent", std::string(agent::k_builtin_agent)) != agent::k_builtin_agent &&
             !fields.value("workspace", json(nullptr)).is_string())
             return send_error(res, 400, "another agent works in a folder: pick a workspace for it", "invalid_request");
@@ -259,6 +294,7 @@ void register_conversation_routes(httplib::Server & svr, const AgentRouteDeps & 
         if (!d.agent->conversation(req.matches[1].str(), c))
             return send_error(res, 404, "no such conversation", "not_found");
         if (hidden_from(req, c)) return refuse_remote(res);
+        if (chat_hidden(c)) return refuse_chat_tier(res);
         send_json(res, c);
     });
     // What the model reads before the conversation (#625), exactly as sent: the agent's lines where it
@@ -271,6 +307,7 @@ void register_conversation_routes(httplib::Server & svr, const AgentRouteDeps & 
         if (!d.agent->conversation(req.matches[1].str(), c))
             return send_error(res, 404, "no such conversation", "not_found");
         if (hidden_from(req, c)) return refuse_remote(res);
+        if (chat_hidden(c)) return refuse_chat_tier(res);
         const bool external = c.value("agent", std::string(agent::k_builtin_agent)) != agent::k_builtin_agent;
         const std::string text = external ? std::string() : d.agent->system_prompt(c, !local(req));
         json tokens = nullptr;
@@ -336,6 +373,7 @@ void register_conversation_routes(httplib::Server & svr, const AgentRouteDeps & 
         std::string err;
         if (!read_conversation_fields(body, *d.store, *d.agent, fields, err))
             return send_error(res, 400, err, "invalid_request");
+        if (chat_may_not_set(fields) || chat_hidden_id(d, id)) return refuse_chat_tier(res);
         // The mode may change while a run goes (a person allows everything while a card waits); what
         // the run works in and with may not.
         if ((fields.contains("workspace") || fields.contains("route") || fields.contains("system")) &&
@@ -378,6 +416,7 @@ void register_conversation_routes(httplib::Server & svr, const AgentRouteDeps & 
     svr.Delete(R"(/api/conversations/([^/]+))", [&d](const httplib::Request & req, httplib::Response & res) {
         json conv;
         if (d.store->conversation(req.matches[1].str(), conv) && hidden_from(req, conv)) return refuse_remote(res);
+        if (chat_hidden_id(d, req.matches[1].str())) return refuse_chat_tier(res);
         const Refusal r = d.agent->remove_conversation(req.matches[1].str());
         if (!r.ok()) return send_refusal(res, r);
         send_json(res, json{{"ok", true}});
@@ -390,6 +429,7 @@ void register_conversation_routes(httplib::Server & svr, const AgentRouteDeps & 
         json conv;
         if (!d.store->conversation(id, conv)) return send_error(res, 404, "no such conversation", "not_found");
         if (hidden_from(req, conv)) return refuse_remote(res);
+        if (chat_hidden(conv)) return refuse_chat_tier(res);
         const json images = body.value("images", json::array());
         if (!images.is_array()) return send_error(res, 400, "images must be an array of data URLs", "invalid_request");
         if (!body.contains("text") || !body["text"].is_string() ||
@@ -432,6 +472,7 @@ void register_conversation_routes(httplib::Server & svr, const AgentRouteDeps & 
     svr.Post(R"(/api/conversations/([^/]+)/stop)", [&d](const httplib::Request & req, httplib::Response & res) {
         json conv;
         if (d.store->conversation(req.matches[1].str(), conv) && hidden_from(req, conv)) return refuse_remote(res);
+        if (chat_hidden_id(d, req.matches[1].str())) return refuse_chat_tier(res);
         send_json(res, json{{"stopped", d.agent->stop(req.matches[1].str())}});
     });
     svr.Get(R"(/api/conversations/([^/]+)/file)", [&d](const httplib::Request & req, httplib::Response & res) {

@@ -41,6 +41,11 @@ class DesktopState {
     await this.refresh();
   }
 
+  async setChatPassword(password: string): Promise<void> {
+    await desktop.setChatPassword(password);
+    await this.refresh();
+  }
+
   /** A desktop notification when the person is elsewhere and allowed them; nothing in a browser. */
   async notifyIfAway(title: string, body: string): Promise<void> {
     if (!this.present || this.prefs.notifications === false) return;

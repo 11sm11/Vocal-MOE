@@ -91,7 +91,35 @@ bool key_matches(const std::string & token, const std::string & key) {
     return diff == 0;
 }
 
+namespace {
+thread_local bool chat_tier = false;
+}
+
+bool chat_tier_request() {
+    return chat_tier;
+}
+
+void set_chat_tier_request(bool on) {
+    chat_tier = on;
+}
+
+bool is_chat_route(const std::string & method, const std::string & path) {
+    const std::string m = method == "HEAD" ? "GET" : method;
+    if (path == "/api/info" || path == "/api/events") return m == "GET";
+    if (path == "/api/conversations") return m == "GET" || m == "POST";
+    static const std::string prefix = "/api/conversations/";
+    if (path.compare(0, prefix.size(), prefix) != 0) return false;
+    const std::string rest = path.substr(prefix.size());
+    const size_t slash = rest.find('/');
+    if (slash == std::string::npos) return !rest.empty() && (m == "GET" || m == "PATCH" || m == "DELETE");
+    if (slash == 0 || rest.find('/', slash + 1) != std::string::npos) return false;
+    const std::string tail = rest.substr(slash + 1);
+    if (tail == "system") return m == "GET";
+    return (tail == "messages" || tail == "edit" || tail == "stop") && m == "POST";
+}
+
 AccessDecision check_access(const AccessPolicy & policy, const RequestFacts & r) {
+    chat_tier = false;
     // A loopback server answers only to loopback names: a DNS-rebinding page cannot reach it
     // through a host name of its own.
     if (policy.loopback && !r.host.empty() && !is_loopback_host(r.host))
@@ -130,8 +158,16 @@ AccessDecision check_access(const AccessPolicy & policy, const RequestFacts & r)
     // before it holds the key, and the answer says only whether a model is ready.
     const bool health = !write && (r.path == "/health" || r.path == "/v1/health");
     if (api && !health && !policy.api_key.empty() && !bearer_matches(r.authorization, policy.api_key) &&
-        !key_matches(r.x_api_key, policy.api_key))
-        return {401, "an API key is required: send it as Authorization: Bearer <key> (or X-Api-Key: <key>)", ""};
+        !key_matches(r.x_api_key, policy.api_key)) {
+        // The chat password, where one is set: the chat routes only, 403 on everything else.
+        if (policy.chat_key.empty() || policy.chat_key == policy.api_key ||
+            (!bearer_matches(r.authorization, policy.chat_key) && !key_matches(r.x_api_key, policy.chat_key)))
+            return {401, "an API key is required: send it as Authorization: Bearer <key> (or X-Api-Key: <key>)", ""};
+        if (!is_chat_route(r.method, r.path))
+            return {403, "this password only allows chat access; the admin API key is required for server controls",
+                    k_chat_only_code};
+        chat_tier = true;
+    }
 
     // The UI's origin is trusted only as far as its script: the page also shows model output, and
     // markup in it is same-origin. A form can post text that parses as JSON but cannot name the

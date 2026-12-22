@@ -29,6 +29,8 @@ struct Options {
     std::string api_key;
     std::string api_key_file;             // --api-key-file: the key, read at start, never on the command line
     bool no_api_key = false;              // listen beyond loopback with no key, on purpose
+    std::string chat_key;                 // --chat-key: the chat password, for the chat routes only
+    std::string chat_key_file;            // --chat-key-file: the chat password, read at start
     bool models_only = false;             // every client, local ones too, names models in the models folder only
     bool chat_only = false;               // conversations are plain chat: no agent tools, workspaces or tasks
     std::string preview_network = "auto"; // whether a workspace preview reaches the internet (preview_network_for)

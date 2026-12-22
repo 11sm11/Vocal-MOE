@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -63,13 +64,14 @@ import io.bigmoeonedge.app.data.Setup
 import io.bigmoeonedge.app.ui.MetricsScreen
 import io.bigmoeonedge.app.ui.ModelsScreen
 import io.bigmoeonedge.app.ui.PlanScreen
+import io.bigmoeonedge.app.ui.AboutScreen
 import io.bigmoeonedge.app.ui.SettingsScreen
 import io.bigmoeonedge.app.ui.rememberImeVisible
 // DarkProof voice: the chat's optional voice.
 import io.bigmoeonedge.app.voice.Voice
 
 /**
- * The app: four screens in the bar over the one engine (chat, machine, models, settings), plus metrics,
+ * The app: five screens in the bar over the one engine (chat, machine, models, settings, about), plus metrics,
  * opened from Settings once its recording is on; each a client of bmoe-server on loopback. The server starts
  * with the app (plain chat: `--chat-only`) and stays up in a foreground service; the model it
  * holds is loaded from Models.
@@ -152,6 +154,7 @@ private enum class Screen(val label: String, val icon: ImageVector?) {
     PLAN(Words.t("nav.plan"), MachineIcon),
     MODELS("Models", Icons.AutoMirrored.Filled.List),
     SETTINGS("Settings", Icons.Filled.Settings),
+    ABOUT("About", Icons.Filled.Info),
     METRICS("Metrics", null),
     /** The first run: getting a first model onto the phone. Under Models, where it would otherwise be found. */
     SETUP("Get started", null),
@@ -253,6 +256,7 @@ private fun Root() {
                 m, target = settingTarget, onLanded = { settingTarget = "" }, onOpenMetrics = { screen = Screen.METRICS },
                 onOpenMachine = { screen = Screen.PLAN },
             )
+            Screen.ABOUT -> AboutScreen(m)
             Screen.METRICS -> MetricsScreen(m, onBack = { screen = Screen.SETTINGS })
             Screen.SETUP -> SetupScreen(m, onOpenChat = { screen = Screen.CHAT }, onOpenModels = { screen = Screen.MODELS })
         }

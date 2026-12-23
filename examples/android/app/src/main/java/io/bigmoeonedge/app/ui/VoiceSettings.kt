@@ -9,10 +9,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -35,12 +37,14 @@ fun VoiceSection(open: Boolean, onToggle: () -> Unit) {
     val stt by Voice.sttEngine.collectAsStateWithLifecycle()
     val stream by Voice.streamOutput.collectAsStateWithLifecycle()
     val btMic by Voice.btMic.collectAsStateWithLifecycle()
+    val ttsEngines = remember(open, tts) { Voice.availableTtsEngines(ctx) }
+    val ttsLabel = ttsEngines.firstOrNull { it.packageName == tts }?.label ?: Voice.ttsName(tts)
     BmoeCard(padding = 12.dp) {
         Column(Modifier.fillMaxWidth().clickable(onClick = onToggle)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Input/Output Audio", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
                 Text(
-                    "${Voice.ttsName(tts)} · ${if (stt == Voice.STT_WHISPER) "Whisper" else "Android"}",
+                    "$ttsLabel · ${if (stt == Voice.STT_WHISPER) "Whisper" else "Android"}",
                     fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.width(8.dp))
@@ -50,11 +54,25 @@ fun VoiceSection(open: Boolean, onToggle: () -> Unit) {
         }
         if (!open) return@BmoeCard
         Text("Voice output", fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-        VoiceChoice("SherpaTTS (default)", "On this phone. Speaks in the voice picked in the SherpaTTS app.", tts == Voice.SHERPA_ENGINE) {
-            Voice.setTtsEngine(ctx, Voice.SHERPA_ENGINE)
+        ttsEngines.forEach { option ->
+            val label = if (option.packageName == Voice.SHERPA_ENGINE) "${option.label} (default)" else option.label
+            val help = when (option.packageName) {
+                Voice.SHERPA_ENGINE -> "On this phone. Speaks in the voice picked in the SherpaTTS app."
+                Voice.GOOGLE_TTS -> "Google's engine. Some voices are made on Google's servers."
+                Voice.NEUVOICE_TTS -> "On this phone. Uses the voice picked in the NeuVoice app, including a cloned voice."
+                Voice.SYSTEM_TTS -> "The phone's default text-to-speech engine."
+                else -> "Installed text-to-speech engine."
+            }
+            VoiceChoice(label, help, tts == option.packageName) {
+                Voice.setTtsEngine(ctx, option.packageName)
+            }
         }
-        VoiceChoice("Google Speech", "Google's engine. Some voices are made on Google's servers.", tts == Voice.GOOGLE_TTS) {
-            Voice.setTtsEngine(ctx, Voice.GOOGLE_TTS)
+        OutlinedButton(
+            onClick = { Voice.testVoice(ctx) },
+            shape = Corner,
+            modifier = Modifier.padding(top = 4.dp),
+        ) {
+            Text("Test voice")
         }
         SwitchRow(
             "Stream voice output",

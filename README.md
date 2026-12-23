@@ -5,7 +5,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0"></a>
   <img src="https://img.shields.io/badge/Android-10%2B%20·%20arm64-3ddc84" alt="Android 10+, arm64">
-  <img src="https://img.shields.io/badge/status-beta%201.22-orange" alt="Beta">
+  <img src="https://img.shields.io/badge/status-beta%201.23-orange" alt="Beta">
   <a href="https://github.com/Helldez/BigMoeOnEdge"><img src="https://img.shields.io/badge/fork%20of-BigMoeOnEdge-555" alt="Fork of BigMoeOnEdge"></a>
 </p>
 
@@ -61,6 +61,14 @@ Vocal MOE adds voice to DarkProof Intelligence: talk to the AI and hear it answe
 This APK is a debug build, so Android will warn that it comes from an unknown source when you install it.
 To build it yourself, fork this repo, enable Actions, and run the **ci** workflow; the APK appears
 under the run's Artifacts. Details of the changes are in [DARKPROOF.md](DARKPROOF.md).
+
+## What's new in beta 1.23
+
+- **Vocal MOE branding (beta 1.23, Windows/desktop):** the sidebar header above "Who's chatting?"
+  now shows the Vocal MOE robot icon and the name "Vocal MOE".
+- **Download PDF (beta 1.23, Windows/desktop):** hovering over a conversation in the sidebar shows a
+  Download PDF button next to rename and delete. It saves that conversation as a formatted PDF,
+  named after the conversation and the date.
 
 ## What's new in beta 1.22
 
@@ -277,7 +285,7 @@ Every one of those calls appears as a card in the chat that you can open.
 
 **Download:** get [`vocal-moe-beta-1.22.apk`](https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.22/vocal-moe-beta-1.22.apk)
 from the [latest release](https://github.com/11sm11/Vocal-MOE/releases/tag/beta-1.22).
-For Windows, get [`Vocal-MOE-beta-1.22-windows-x86_64-setup.exe`](https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.22/Vocal-MOE-beta-1.22-windows-x86_64-setup.exe).
+For Windows, get [`Vocal-MOE-beta-1.23-windows-x86_64-setup.exe`](https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.23/Vocal-MOE-beta-1.23-windows-x86_64-setup.exe).
 Open the APK on the phone and allow installing from your browser or file manager when Android asks.
 Later releases install over it and keep your models and chats. Vocal MOE has its own app id, so it
 installs beside an earlier DarkProof Intelligence build instead of replacing it.

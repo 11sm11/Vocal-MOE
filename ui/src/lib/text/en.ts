@@ -106,6 +106,8 @@ export const en = {
   'conversation.listFailed': 'Could not load the conversations.',
   'conversation.openFailed': 'Could not open this conversation:',
   'conversation.rename': 'Rename',
+  'conversation.downloadPdf': 'Download PDF',
+  'conversation.downloadPdfFailed': 'Could not download PDF.',
   'conversation.jump': 'Jump to latest',
   'conversation.welcome': 'What shall we do?',
   'conversation.welcome.here': 'Everything runs on this computer.',

@@ -3,8 +3,6 @@
   // every other screen, the conversations by workspace and by date, and at the foot the engine:
   // the loaded model and what it is doing. Folded, it is a rail of icons; on a phone, a drawer.
   import Icon, { type IconName } from './Icon.svelte';
-  import Logo from './Logo.svelte';
-  import { WORDMARK } from '../lib/logo';
   import ModelCard from './ModelCard.svelte';
   import ProfileStrip from './sidebar/ProfileStrip.svelte';
   import { href, type Route } from '../lib/route';
@@ -17,6 +15,7 @@
   let { drawer = false, onNavigate = () => {} }: { drawer?: boolean; onNavigate?: () => void } = $props();
 
   let collapsed = $derived(prefs.sidebarCollapsed && !drawer);
+  const brandIcon = `${import.meta.env.BASE_URL}vocal-moe-icon.png`;
 
   // The screens, the machine first: it is what the app is about. One column, open or folded.
   const NAV: { route: Route; icon: IconName; key: string }[] = [
@@ -51,8 +50,8 @@
 <nav class="side" class:collapsed aria-label={t('nav.label')}>
   <div class="brand-row">
     <a class="brand" href={href('chat')} onclick={onNavigate} aria-label={t('app.name')}>
-      <span class="mark"><Logo size={24} /></span>
-      {#if !collapsed}<span>{WORDMARK.name}</span>{/if}
+      <img class="mark" src={brandIcon} alt="" width="24" height="24" />
+      {#if !collapsed}<span>{t('app.name')}</span>{/if}
     </a>
     {#if !drawer}
       <button
@@ -165,6 +164,10 @@
   }
   .brand .mark {
     flex: none;
+    width: 24px;
+    height: 24px;
+    object-fit: contain;
+    border-radius: 5px;
   }
   .actions {
     display: flex;

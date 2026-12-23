@@ -1,7 +1,6 @@
-// Hands text to the person as a file. Fetched first rather than linked, because a link cannot send
-// the key a server may want; the browser (or the app's web view) saves the blob as a download.
-export function saveText(name: string, text: string, type = 'text/plain', doc: Document = document): void {
-  const url = URL.createObjectURL(new Blob([text], { type }));
+// Hands a blob to the person as a file; the browser (or the app's web view) saves it as a download.
+export function saveBlob(name: string, blob: Blob, doc: Document = document): void {
+  const url = URL.createObjectURL(blob);
   const a = doc.createElement('a');
   a.href = url;
   a.download = name;
@@ -11,4 +10,10 @@ export function saveText(name: string, text: string, type = 'text/plain', doc: D
   a.remove();
   // After the click has handed the blob over: revoking at once can cancel the download.
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// Hands text to the person as a file. Fetched first rather than linked, because a link cannot send
+// the key a server may want; the browser (or the app's web view) saves the blob as a download.
+export function saveText(name: string, text: string, type = 'text/plain', doc: Document = document): void {
+  saveBlob(name, new Blob([text], { type }), doc);
 }

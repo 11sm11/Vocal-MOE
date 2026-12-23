@@ -3,9 +3,13 @@
   // link with its state, renamed in place and deleted on a second press. The list follows the profile filter chosen in the sidebar (prefs.profileFilter).
   import Icon from '../Icon.svelte';
   import { timeMs, type ConversationSummary } from '../../lib/agent';
+  import { agentApi } from '../../lib/agentApi';
+  import { fileName, turns } from '../../lib/conversationExport';
+  import { renderConversationPdf } from '../../lib/conversationPdf';
   import { groupConversations } from '../../lib/items';
   import { matchesProfileFilter, type ProfileFilter } from '../../lib/profile';
   import { conversationHref } from '../../lib/route';
+  import { saveBlob } from '../../lib/save';
   import { agent } from '../../stores/agent.svelte';
   import { prefs } from '../../stores/prefs.svelte';
   import { LOCALE, t } from '../../lib/text';
@@ -18,6 +22,8 @@
   let renaming = $state('');
   let renameText = $state('');
   let confirmDelete = $state('');
+  let downloading = $state('');
+  let exportError = $state('');
 
   // Once a minute is enough for the day groups and the times beside each entry.
   let now = $derived(clock.minute);
@@ -47,6 +53,25 @@
     confirmDelete = '';
     await agent.remove(id);
   }
+  async function downloadPdf(e: MouseEvent, c: ConversationSummary) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (downloading === c.id) return;
+    downloading = c.id;
+    exportError = '';
+    try {
+      const full = await agentApi.conversation(c.id);
+      const title = full.title || c.title || '';
+      const when = new Date();
+      const exportedAt = new Intl.DateTimeFormat(LOCALE, { dateStyle: 'medium', timeStyle: 'short' }).format(when);
+      const bytes = renderConversationPdf(title, turns(title, full.items), exportedAt);
+      saveBlob(fileName(title, when), new Blob([bytes.slice()], { type: 'application/pdf' }));
+    } catch (err) {
+      exportError = `${t('conversation.downloadPdfFailed')} ${err instanceof Error ? err.message : String(err)}`;
+    } finally {
+      downloading = '';
+    }
+  }
 
   const isOpen = (id: string) => router.route === 'chat' && agent.currentId === id;
   const stamp = (c: ConversationSummary) => {
@@ -59,6 +84,7 @@
 </script>
 
 <div class="list" class:page role="list" aria-label={t('conversation.list')}>
+  {#if exportError}<p class="note small err" role="alert">{exportError}</p>{/if}
   {#if agent.listState === 'loading'}
     {#each [0, 1, 2, 3] as i (i)}<span class="skeleton row-skel"></span>{/each}
   {:else if agent.listState === 'unavailable'}
@@ -113,6 +139,7 @@
                 <button type="button" class="small" onclick={() => (confirmDelete = '')}>{t('action.keep')}</button>
               {:else}
                 <button type="button" class="ghost icon tiny" title={t('conversation.rename')} aria-label="{t('conversation.rename')}: {c.title}" onclick={() => startRename(c)}><Icon name="edit" size={15} /></button>
+                <button type="button" class="ghost icon tiny" title={t('conversation.downloadPdf')} aria-label="{t('conversation.downloadPdf')}: {c.title}" disabled={downloading === c.id} onclick={(e) => downloadPdf(e, c)}><Icon name="download" size={15} /></button>
                 <button type="button" class="ghost icon tiny" title={t('action.delete')} aria-label="{t('action.delete')}: {c.title}" onclick={() => remove(c.id)}><Icon name="trash" size={15} /></button>
               {/if}
             </span>

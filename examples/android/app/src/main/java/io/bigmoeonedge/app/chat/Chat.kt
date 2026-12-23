@@ -70,9 +70,58 @@ object Chat {
     @Volatile private var appContext: Context? = null
     @Volatile private var migrated = false
 
+    /** Saved system prompt presets and the active system prompt, kept on the phone. */
+    @Volatile private var prompts: SystemPromptPresets? = null
+    private val _presets = MutableStateFlow<List<SystemPromptPreset>>(emptyList())
+    val presets: StateFlow<List<SystemPromptPreset>> = _presets.asStateFlow()
+
     fun init(ctx: Context) {
         appContext = ctx.applicationContext
         RagEngine.init(ctx)
+        val store = SystemPromptPresets(File(ctx.applicationContext.filesDir, SystemPromptPresets.FILE_NAME))
+        store.load()
+        prompts = store
+        _presets.value = store.list()
+        // A new chat starts with the active system prompt.
+        _state.update { it.copy(draftSystem = store.active()) }
+    }
+
+    private fun keepPrompts() {
+        val store = prompts ?: return
+        _presets.value = store.list()
+        runCatching { store.save() }
+    }
+
+    /** Remembers [text] as the active system prompt, used by new chats from now on. */
+    private fun rememberActive(text: String) {
+        prompts?.setActive(text)
+        keepPrompts()
+    }
+
+    /** Saves the active prompt under [name] (overwriting a preset of the same name). */
+    fun savePreset(name: String, prompt: String): SystemPromptPreset? {
+        val store = prompts ?: return null
+        val saved = store.savePreset(name, prompt) ?: return null
+        keepPrompts()
+        return saved
+    }
+
+    /**
+     * Loads preset [id]: it becomes the active system prompt and the open conversation's (or the new
+     * chat's) prompt. [onDone] hears the prompt, or null when it could not be applied.
+     */
+    fun loadPreset(id: String, onDone: (String?) -> Unit = {}) {
+        val loaded = prompts?.loadPreset(id)
+        if (loaded == null) {
+            onDone(null)
+            return
+        }
+        keepPrompts()
+        setSystem(loaded.prompt, remember = false) { ok -> onDone(if (ok) loaded.prompt else null) }
+    }
+
+    fun deletePreset(id: String) {
+        if (prompts?.deletePreset(id) == true) keepPrompts()
     }
 
     /** The folder the app's own conversations were kept in before the server held them. */
@@ -166,8 +215,9 @@ object Chat {
     }
 
     fun newConversation() {
-        // A system prompt is the conversation's own: a new chat starts without one, as llama.cpp's web UI does.
-        _state.update { it.copy(open = null, items = emptyList(), error = null, errorCode = "", draftSystem = "", prefill = null, ragStatus = null, includeDocuments = false) }
+        // A new chat starts with the active system prompt (the one last set or loaded from a preset), as Vocal MOE Remote does.
+        val active = prompts?.active() ?: ""
+        _state.update { it.copy(open = null, items = emptyList(), error = null, errorCode = "", draftSystem = active, prefill = null, ragStatus = null, includeDocuments = false) }
     }
 
     /** Vocal MOE: the + menu's "Include documents" switch. Indexed documents stay saved either way. */
@@ -177,10 +227,11 @@ object Chat {
      * The person's own system prompt for the open conversation, or for the new chat until its first
      * message. [onDone] hears whether it was kept (the error card says why when it was not).
      */
-    fun setSystem(text: String, onDone: (Boolean) -> Unit = {}) {
+    fun setSystem(text: String, remember: Boolean = true, onDone: (Boolean) -> Unit = {}) {
         val id = _state.value.open?.id
         if (id == null) {
             _state.update { it.copy(draftSystem = text) }
+            if (remember) rememberActive(text)
             onDone(true)
             return
         }
@@ -192,6 +243,7 @@ object Chat {
                         conversations = s.conversations.map { if (it.id == id) c else it },
                     )
                 }
+                if (remember) rememberActive(text)
                 onDone(true)
             }.onFailure {
                 fail(it)

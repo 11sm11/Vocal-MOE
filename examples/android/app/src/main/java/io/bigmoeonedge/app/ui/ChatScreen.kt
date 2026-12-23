@@ -267,6 +267,8 @@ fun ChatScreen(modifier: Modifier = Modifier, nav: ChatNav) {
  * The system prompt of conversation [id] (#625), or of the new chat when [id] is null: the person's
  * own, written here, and what the model reads before the conversation, exactly as the next message
  * sends it. Without a folder the person's text is all the model gets, as in llama.cpp's web UI.
+ * Plus saved presets (personalities), as in Vocal MOE Remote: save the prompt under a name, load one
+ * with a tap, or delete one. Presets and the active prompt are kept on the phone.
  */
 @Composable
 private fun SystemPromptDialog(id: String?, current: String, onDismiss: () -> Unit) {
@@ -275,6 +277,9 @@ private fun SystemPromptDialog(id: String?, current: String, onDismiss: () -> Un
     var error by remember(id) { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var reload by remember { mutableStateOf(0) }
+    val presets by Chat.presets.collectAsStateWithLifecycle()
+    var name by remember(id) { mutableStateOf("") }
+    var note by remember(id) { mutableStateOf("") }
     LaunchedEffect(id, reload) {
         if (id == null) return@LaunchedEffect
         Engine.systemPrompt(id).onSuccess {
@@ -306,6 +311,77 @@ private fun SystemPromptDialog(id: String?, current: String, onDismiss: () -> Un
                         maxLines = 10,
                     )
                     if (error.isNotEmpty()) Text(error, fontSize = 13.sp, color = warnColor())
+                    if (note.isNotEmpty()) Text(note, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    HorizontalDivider()
+                    Text("Saved prompts (personalities)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it },
+                            singleLine = true,
+                            enabled = !saving,
+                            placeholder = { Text("Preset name") },
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                val saved = Chat.savePreset(name, own)
+                                if (saved != null) {
+                                    note = "Saved prompt \"" + saved.name + "\"."
+                                    name = ""
+                                }
+                            },
+                            enabled = name.isNotBlank() && !saving,
+                            shape = Corner,
+                        ) { Text("Save preset") }
+                    }
+                    if (presets.isEmpty()) {
+                        Text(
+                            "No saved prompts yet. Name the system prompt and tap Save preset.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    presets.forEach { preset ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                preset.name,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).clickable(enabled = !saving) {
+                                    saving = true
+                                    error = ""
+                                    Chat.loadPreset(preset.id) { loaded ->
+                                        saving = false
+                                        if (loaded == null) error = Words.t("system.failed") + " " + Chat.state.value.error.orEmpty()
+                                        else {
+                                            own = loaded
+                                            name = preset.name
+                                            note = "Loaded prompt \"" + preset.name + "\"."
+                                        }
+                                    }
+                                }.padding(vertical = 10.dp),
+                            )
+                            TextButton(enabled = !saving, onClick = {
+                                saving = true
+                                error = ""
+                                Chat.loadPreset(preset.id) { loaded ->
+                                    saving = false
+                                    if (loaded == null) error = Words.t("system.failed") + " " + Chat.state.value.error.orEmpty()
+                                    else {
+                                        own = loaded
+                                        name = preset.name
+                                        note = "Loaded prompt \"" + preset.name + "\"."
+                                    }
+                                }
+                            }) { Text("Load") }
+                            IconButton(enabled = !saving, onClick = {
+                                Chat.deletePreset(preset.id)
+                                note = "Deleted prompt \"" + preset.name + "\"."
+                            }) { Icon(Icons.Filled.Delete, contentDescription = "Delete " + preset.name) }
+                        }
+                    }
                     if (p != null && p.added.isNotEmpty()) {
                         Text("What the model reads, with the folder's agent lines first:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(p.added, fontFamily = FontFamily.Monospace, fontSize = 12.sp)

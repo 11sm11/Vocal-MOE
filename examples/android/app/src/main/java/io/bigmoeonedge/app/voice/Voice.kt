@@ -61,6 +61,7 @@ object Voice {
     // Whisper app's RecognitionService (F-Droid org.woheller69.whisper, com.whispertflite.WhisperRecognitionService).
     const val STT_ANDROID = "android"
     const val STT_WHISPER = "whisper"
+    const val STT_VOXNEXUS = "voxnexus"
     const val WHISPER_PACKAGE = "org.woheller69.whisper"
     // Whisper's own recognize screen (manifest .WhisperRecognizeActivity, namespace com.whispertflite): RECOGNIZE_SPEECH, a result for the caller.
     const val WHISPER_ACTIVITY = "com.whispertflite.WhisperRecognizeActivity"
@@ -421,7 +422,7 @@ object Voice {
     private fun loadEngines(app: Context) {
         val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         _ttsEngine.value = normalizeTtsEngine(p.getString(KEY_TTS, SHERPA_ENGINE))
-        _sttEngine.value = p.getString(KEY_STT, STT_ANDROID).takeIf { it == STT_WHISPER } ?: STT_ANDROID
+        _sttEngine.value = normalizeSttEngine(p.getString(KEY_STT, STT_ANDROID))
         _streamOutput.value = p.getBoolean(KEY_STREAM, true)
         _btMic.value = p.getBoolean(KEY_BT, true)
     }
@@ -442,10 +443,13 @@ object Voice {
 
     /** The words heard: persisted, used from the next tap of the microphone. */
     fun setSttEngine(ctx: Context, engine: String) {
-        val pick = if (engine == STT_WHISPER) STT_WHISPER else STT_ANDROID
+        val pick = normalizeSttEngine(engine)
         ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_STT, pick).apply()
         _sttEngine.value = pick
     }
+
+    /** The name a person knows an STT engine by. */
+    fun sttName(engine: String): String = sttDisplayName(engine)
 
     /** The name a person knows an engine by. */
     fun ttsName(engine: String): String = ttsDisplayName(engine)
@@ -726,6 +730,48 @@ object Voice {
         onDismissed: (() -> Unit)? = null,
     ) {
         stopSpeaking()
+        if (_sttEngine.value == STT_VOXNEXUS) {
+            releaseRecognizer()
+            cancelled = false
+            val session = ++listenSession
+            _listening.value = true
+            fun startVox() {
+                VoxNexusAsr.startListening(
+                    ctx = ctx,
+                    onText = { text ->
+                        if (session != listenSession || cancelled) return@startListening
+                        _listening.value = false
+                        releaseBluetooth()
+                        onText(text)
+                    },
+                    onProblem = { reason ->
+                        if (session != listenSession || cancelled) return@startListening
+                        _listening.value = false
+                        releaseBluetooth()
+                        onProblem(reason)
+                    },
+                    onNothing = {
+                        if (session != listenSession || cancelled) return@startListening
+                        _listening.value = false
+                        releaseBluetooth()
+                        onNothing()
+                    },
+                )
+            }
+            if (btWanted(ctx)) {
+                listenJob = scope.launch {
+                    routeBluetooth(ctx)
+                    if (session != listenSession || cancelled) {
+                        releaseBluetooth()
+                        return@launch
+                    }
+                    startVox()
+                }
+            } else {
+                startVox()
+            }
+            return
+        }
         val whisper = _sttEngine.value == STT_WHISPER
         // Whisper: its own RecognitionService, by component, never the phone's default in its place.
         val whisperService = if (whisper) whisperService(ctx) else null
@@ -917,6 +963,7 @@ object Voice {
     private fun releaseRecognizer() {
         // DarkProof voice: a Whisper pop-up still open has no listen to answer to any more.
         popup = null
+        VoxNexusAsr.stopListening()
         listenSession++
         listenJob?.cancel()
         listenJob = null

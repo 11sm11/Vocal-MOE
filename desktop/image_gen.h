@@ -40,7 +40,9 @@ struct Settings {
 };
 
 // The command line sd-cli is run with, argv[0] the program; a negative seed leaves it to sd-cli.
-std::vector<std::string> command_line(const Settings & s, const std::string & prompt, const std::string & output, long long seed);
+// With a reference_path (a local image file), sd-cli edits that image (-r) instead of drawing a new one.
+std::vector<std::string> command_line(const Settings & s, const std::string & prompt, const std::string & output, long long seed,
+                                      const std::string & reference_path = "");
 
 struct Result {
     bool ok = false;
@@ -60,8 +62,17 @@ public:
 
     bool enabled() const;
 
-    // Runs sd-cli with the active preset; one image at a time.
-    Result generate(const std::string & prompt, long long seed = -1);
+    // Runs sd-cli with the active preset; one image at a time. With a reference_path, it edits that
+    // image (/edit) instead of drawing a new one.
+    Result generate(const std::string & prompt, long long seed = -1, const std::string & reference_path = "");
+
+    // The image /edit works from, as the chat or a client on the network names it in [b]:
+    // referenceFile, a bare .png/.jpg/.jpeg/.webp file name in the output folder, or referenceImage,
+    // a base64 data:image/... URL, which is written to a temporary file there. Answers the file's
+    // path, "" when [b] names none; [temporary] is set when the file is to be removed afterwards
+    // (remove_reference). Throws std::runtime_error with a message for a person on a bad reference.
+    std::string reference(const json & b, std::string & temporary) const;
+    static void remove_reference(const std::string & temporary);
 
     // A saved image as a data URL, for the chat; "" when there is no such image. The name is a bare
     // file name from this folder.

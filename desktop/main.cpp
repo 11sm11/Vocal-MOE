@@ -565,12 +565,23 @@ private:
         if (name == "imageChat") return images_->chat_images(arg_string(a, 0));
         const std::string prompt = arg_string(a, 0);
         images::Result r;
+        // /edit: an optional last argument {referenceFile} or {referenceImage} names the image to edit.
+        std::string temporary;
+        std::string reference;
+        if (!a.empty() && a.back().is_object()) {
+            try {
+                reference = images_->reference(a.back(), temporary);
+            } catch (const std::exception & e) {
+                return json{{"ok", false}, {"message", e.what()}};
+            }
+        }
         if (name == "imageGenerate") {
-            r = images_->generate(prompt, a.size() > 1 && a[1].is_number_integer() ? a[1].get<long long>() : -1);
+            r = images_->generate(prompt, a.size() > 1 && a[1].is_number_integer() ? a[1].get<long long>() : -1, reference);
         } else {
             // imageRemember(prompt, conversation, after): generate, and keep it with the conversation.
-            r = images_->generate(prompt);
+            r = images_->generate(prompt, -1, reference);
         }
+        images::ImageGen::remove_reference(temporary);
         if (!r.ok) return json{{"ok", false}, {"message", r.message}};
         json out{{"ok", true}, {"file", r.file}, {"seconds", r.seconds}, {"image", images_->read(r.file)}};
         if (name == "imageRemember") {

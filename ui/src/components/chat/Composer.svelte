@@ -25,7 +25,7 @@
   import { href } from '../../lib/route';
   import { TOUCH_OR_NARROW } from '../../lib/media';
   import { decisions } from '../../stores/decisions.svelte';
-  import { imageGenAvailable, imaginePrompt } from '../../lib/imageGen';
+  import { editPrompt, imageGenAvailable, imaginePrompt, type ImageReference } from '../../lib/imageGen';
   import { imageChat } from '../../stores/imageChat.svelte';
 
   let text = $state('');
@@ -162,6 +162,35 @@
     if (imagine !== null && !choose) {
       text = '';
       if (!(await imageChat.imagine(imagine))) text = msg;
+      area?.focus();
+      return;
+    }
+    // /edit <instructions>: edits the attached image, or else the latest image made in this chat.
+    const edit = imageGenAvailable() ? editPrompt(msg) : null;
+    if (edit !== null && !choose) {
+      if (!edit) {
+        imageChat.fail(t('imagegen.edit.noPrompt'));
+        area?.focus();
+        return;
+      }
+      let reference: ImageReference | undefined;
+      if (images.length) reference = { referenceImage: images[0] };
+      else {
+        const file = await imageChat.latest(agent.currentId);
+        if (file) reference = { referenceFile: file };
+      }
+      if (!reference) {
+        imageChat.fail(t('imagegen.edit.noImage'));
+        area?.focus();
+        return;
+      }
+      const attached = [...images];
+      text = '';
+      images = [];
+      if (!(await imageChat.imagine(edit, reference))) {
+        text = msg;
+        images = attached;
+      }
       area?.focus();
       return;
     }

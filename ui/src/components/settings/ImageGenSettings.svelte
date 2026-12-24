@@ -112,6 +112,7 @@
 
       <p class="muted small">{t('imagegen.output', { dir: s.outputDir })}</p>
       <p class="muted small">{t('imagegen.imagine.help')}</p>
+      <p class="muted small">{t('imagegen.edit.help')}</p>
     {/if}
     {#if error}<p class="error small" role="alert">{error}</p>{/if}
   </section>

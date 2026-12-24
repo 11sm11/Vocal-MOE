@@ -2007,7 +2007,10 @@ struct ToolServer::Impl {
                                "Generate an image from a text description with the local image model on this computer. "
                                "The image is shown to the person in the chat and saved on this computer; you cannot see it. "
                                "Describe the image in detail in English.",
-                               {{"prompt", prop("string", "What the image should show")}}, {"prompt"}));
+                               {{"prompt", prop("string", "What the image should show, or how to change the reference image")},
+                                {"reference_file", prop("string", "Optional: the bare file name of an image saved earlier "
+                                                                  "(img-....png) to edit instead of drawing a new one")}},
+                               {"prompt"}));
         if (!prefs.master) return out;
         if (prefs.web) {
             out.push_back(tool("web_search",
@@ -2193,7 +2196,19 @@ struct ToolServer::Impl {
                 sc.searx_url = prefs.searx_url;
             }
             if (name == "generate_image" && image_gen) {
-                const images::Result g = image_gen->generate(str_arg(args, "prompt"));
+                // Optional reference_file: a saved image's bare file name, which is then edited.
+                std::string temporary;
+                std::string reference;
+                const std::string ref_file = str_arg(args, "reference_file");
+                if (!ref_file.empty()) {
+                    try {
+                        reference = image_gen->reference(json{{"referenceFile", ref_file}}, temporary);
+                    } catch (const std::exception & e) {
+                        return {false, std::string("Error: ") + e.what()};
+                    }
+                }
+                const images::Result g = image_gen->generate(str_arg(args, "prompt"), -1, reference);
+                images::ImageGen::remove_reference(temporary);
                 if (!g.ok) return {false, "Error: " + g.message};
                 char secs[32];
                 std::snprintf(secs, sizeof secs, "%.0f", g.seconds);
@@ -2376,6 +2391,45 @@ bool ToolServer::start() {
         const std::string name =
             b.is_object() && b.contains("name") && b["name"].is_string() ? b["name"].get<std::string>() : "";
         res.set_content(owner->remove(name).dump(), "application/json");
+    });
+    // /imagine from a client on the network (bmoe-server's POST /api/generated-images/imagine): draws
+    // the prompt and keeps the image with the conversation, as the desktop window's /imagine does.
+    // Body {conversation, prompt, after, referenceFile?, referenceImage?}; answers {ok, file, seconds, id, after}
+    // or {ok: false, message}. With a reference, the image is edited instead of drawn anew (/edit).
+    d.svr.Post("/manage/imagine", [&d, manage_ok](const httplib::Request & req, httplib::Response & res) {
+        if (!manage_ok(req, res)) return;
+        json b = parse_json(req.body);
+        if (!b.is_object() || !b.contains("conversation") || !b["conversation"].is_string() ||
+            !b.contains("prompt") || !b["prompt"].is_string()) {
+            res.status = 400;
+            res.set_content(json{{"error", "expected a conversation and a prompt"}}.dump(), "application/json");
+            return;
+        }
+        if (!d.image_gen) {
+            res.status = 404;
+            res.set_content(json{{"error", "this app has no image generation"}}.dump(), "application/json");
+            return;
+        }
+        const std::string prompt = b["prompt"].get<std::string>();
+        // /edit: optional referenceFile or referenceImage names the image to edit (-r).
+        std::string temporary;
+        std::string reference;
+        try {
+            reference = d.image_gen->reference(b, temporary);
+        } catch (const std::exception & e) {
+            res.set_content(json{{"ok", false}, {"message", e.what()}}.dump(), "application/json");
+            return;
+        }
+        const images::Result r = d.image_gen->generate(prompt, -1, reference);
+        images::ImageGen::remove_reference(temporary);
+        if (!r.ok) {
+            res.set_content(json{{"ok", false}, {"message", r.message}}.dump(), "application/json");
+            return;
+        }
+        const json e = d.image_gen->add_chat_image(b["conversation"].get<std::string>(), r.file, prompt,
+                                                   b.contains("after") && b["after"].is_string() ? b["after"].get<std::string>() : "");
+        res.set_content(json{{"ok", true}, {"file", r.file}, {"seconds", r.seconds}, {"id", e["id"]}, {"after", e["after"]}}.dump(),
+                        "application/json");
     });
     d.port = d.svr.bind_to_any_port("127.0.0.1");
     if (d.port <= 0) {

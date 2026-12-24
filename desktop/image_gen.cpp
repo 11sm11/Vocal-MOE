@@ -5,7 +5,9 @@
 #include "sheredom/subprocess.h"
 
 #include <chrono>
+#include <cctype>
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -148,7 +150,8 @@ Profile & Settings::active() {
     return const_cast<Profile &>(static_cast<const Settings *>(this)->active());
 }
 
-std::vector<std::string> command_line(const Settings & s, const std::string & prompt, const std::string & output, long long seed) {
+std::vector<std::string> command_line(const Settings & s, const std::string & prompt, const std::string & output, long long seed,
+                                      const std::string & reference_path) {
     const Profile & p = s.active();
     std::vector<std::string> a{s.sd_cli};
     if (s.preset == "custom" && p.vae.empty() && p.text_encoder.empty()) {
@@ -162,6 +165,7 @@ std::vector<std::string> command_line(const Settings & s, const std::string & pr
     a.insert(a.end(), {"-p", prompt, "--steps", std::to_string(p.steps), "--cfg-scale", number(p.cfg), "-W",
                        std::to_string(p.width), "-H", std::to_string(p.height), "-o", output});
     if (seed >= 0) a.insert(a.end(), {"--seed", std::to_string(seed)});
+    if (!reference_path.empty()) a.insert(a.end(), {"-r", reference_path});
     if (p.offload) a.insert(a.end(), {"--offload-to-cpu", "--vae-tiling"});
     return a;
 }
@@ -268,7 +272,7 @@ json ImageGen::set(const json & patch) {
     return out;
 }
 
-Result ImageGen::generate(const std::string & prompt_in, long long seed) {
+Result ImageGen::generate(const std::string & prompt_in, long long seed, const std::string & reference_path) {
     std::lock_guard<std::mutex> one(run_);
     Result r;
     const std::string prompt = trim(prompt_in);
@@ -324,7 +328,12 @@ Result ImageGen::generate(const std::string & prompt_in, long long seed) {
     for (int i = 1; fs::exists(dir / name, ec); ++i) name = std::string("img-") + stamp + "-" + rnd + "-" + std::to_string(i) + ".png";
     const std::string out = (dir / name).u8string();
 
-    const std::vector<std::string> args = command_line(s, prompt, out, seed);
+    if (!reference_path.empty() && !fs::is_regular_file(fs::u8path(reference_path), ec)) {
+        r.message = "The image to edit was not found.";
+        return r;
+    }
+
+    const std::vector<std::string> args = command_line(s, prompt, out, seed, reference_path);
     std::vector<const char *> cmd;
     for (const auto & a : args) cmd.push_back(a.c_str());
     cmd.push_back(nullptr);
@@ -355,6 +364,120 @@ Result ImageGen::generate(const std::string & prompt_in, long long seed) {
     r.ok = true;
     r.file = name;
     return r;
+}
+
+namespace {
+
+// A bare image file name in the output folder: letters, digits, dot, dash, underscore, ending in
+// .png, .jpg, .jpeg or .webp; no folder, no "..".
+bool reference_name(const std::string & n) {
+    if (n.size() < 5 || n.size() > 120) return false;
+    if (n.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != std::string::npos ||
+        n.find("..") != std::string::npos)
+        return false;
+    std::string lower = n;
+    for (char & c : lower) c = (char) std::tolower((unsigned char) c);
+    for (const char * ext : {".png", ".jpg", ".jpeg", ".webp"}) {
+        const size_t e = std::strlen(ext);
+        if (lower.size() > e && lower.compare(lower.size() - e, e, ext) == 0) return true;
+    }
+    return false;
+}
+
+bool base64_decode(const std::string & in, std::string & out) {
+    auto val = [](unsigned char c) -> int {
+        if (c >= 'A' && c <= 'Z') return c - 'A';
+        if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+        if (c >= '0' && c <= '9') return c - '0' + 52;
+        if (c == '+' || c == '-') return 62;
+        if (c == '/' || c == '_') return 63;
+        return -1;
+    };
+    out.clear();
+    int buf = 0, bits = 0;
+    for (unsigned char c : in) {
+        if (c == '=' ) break;
+        if (c == '\r' || c == '\n' || c == ' ' || c == '\t') continue;
+        const int v = val(c);
+        if (v < 0) return false;
+        buf = (buf << 6) | v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out += (char) ((buf >> bits) & 0xff);
+        }
+    }
+    return true;
+}
+
+// What the bytes are, by their first bytes: png, jpg or webp; "" for anything else.
+const char * image_kind(const std::string & b) {
+    if (b.size() > 8 && (unsigned char) b[0] == 0x89 && b.compare(1, 3, "PNG") == 0) return "png";
+    if (b.size() > 3 && (unsigned char) b[0] == 0xff && (unsigned char) b[1] == 0xd8) return "jpg";
+    if (b.size() > 12 && b.compare(0, 4, "RIFF") == 0 && b.compare(8, 4, "WEBP") == 0) return "webp";
+    return "";
+}
+
+constexpr size_t kMaxReferenceBytes = 16u << 20;
+
+} // namespace
+
+std::string ImageGen::reference(const json & b, std::string & temporary) const {
+    temporary.clear();
+    if (!b.is_object()) return "";
+    const fs::path dir = fs::u8path(output_dir());
+    std::error_code ec;
+    if (b.contains("referenceImage") && !b["referenceImage"].is_null() &&
+        !(b["referenceImage"].is_string() && b["referenceImage"].get<std::string>().empty())) {
+        if (!b["referenceImage"].is_string()) throw std::runtime_error("referenceImage must be an image data URL");
+        const std::string url = b["referenceImage"].get<std::string>();
+        const size_t comma = url.find(',');
+        if (url.compare(0, 11, "data:image/") != 0 || comma == std::string::npos ||
+            url.substr(0, comma).find(";base64") == std::string::npos)
+            throw std::runtime_error("The attached image could not be read.");
+        std::string bytes;
+        if (!base64_decode(url.substr(comma + 1), bytes) || bytes.empty())
+            throw std::runtime_error("The attached image could not be read.");
+        if (bytes.size() > kMaxReferenceBytes) throw std::runtime_error("The attached image is too large to edit.");
+        const std::string kind = image_kind(bytes);
+        if (kind.empty()) throw std::runtime_error("The attached file is not a PNG, JPEG or WebP image.");
+        fs::create_directories(dir, ec);
+        std::random_device rd;
+        std::string name;
+        do {
+            char rnd[16];
+            std::snprintf(rnd, sizeof rnd, "%08x", (unsigned) rd());
+            name = std::string("edit-ref-") + rnd + "." + kind;
+        } while (fs::exists(dir / name, ec));
+        const fs::path p = dir / name;
+        {
+            std::ofstream out(p, std::ios::binary | std::ios::trunc);
+            if (!out) throw std::runtime_error("The attached image could not be saved for editing.");
+            out.write(bytes.data(), (std::streamsize) bytes.size());
+            if (!out) {
+                out.close();
+                fs::remove(p, ec);
+                throw std::runtime_error("The attached image could not be saved for editing.");
+            }
+        }
+        temporary = p.u8string();
+        return temporary;
+    }
+    if (b.contains("referenceFile") && !b["referenceFile"].is_null() &&
+        !(b["referenceFile"].is_string() && b["referenceFile"].get<std::string>().empty())) {
+        if (!b["referenceFile"].is_string() || !reference_name(b["referenceFile"].get<std::string>()))
+            throw std::runtime_error("The image to edit is not one of the saved images.");
+        const fs::path p = dir / b["referenceFile"].get<std::string>();
+        if (!fs::is_regular_file(p, ec)) throw std::runtime_error("The image to edit was not found.");
+        return p.u8string();
+    }
+    return "";
+}
+
+void ImageGen::remove_reference(const std::string & temporary) {
+    if (temporary.empty()) return;
+    std::error_code ec;
+    fs::remove(fs::u8path(temporary), ec);
 }
 
 std::string ImageGen::read(const std::string & name) const {

@@ -803,12 +803,89 @@ void register_tools_routes(httplib::Server & svr, const AgentRouteDeps & d) {
     svr.Post("/api/tools/delete", forward("/manage/delete"));
 }
 
+// Images the Windows app's local image generation saved (desktop/image_gen.h), in
+// <data>/generated_images, for a client on the network (Vocal MOE Remote): the generate_image tool's
+// result names its image with [[vocalmoe-image:<file>]], and the /imagine images kept with each
+// conversation are listed in generated_images/chats.json. Behind the same access check as every
+// /api route. A file is named by its bare name only, as the desktop app reads it.
+bool generated_image_name(const std::string & n) {
+    if (n.size() < 5 || n.size() > 120 || n.compare(n.size() - 4, 4, ".png") != 0) return false;
+    return n.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") == std::string::npos &&
+           n.find("..") == std::string::npos;
+}
+
+std::string read_whole(const fs::path & p) {
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return "";
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+void register_generated_image_routes(httplib::Server & svr, const AgentRouteDeps & d) {
+    const std::string dir = d.data_dir.empty() ? "" : (fs::u8path(d.data_dir) / "generated_images").u8string();
+    const std::string mcp_path = d.mcp_config_path;
+    AgentStore * const store = d.store;
+
+    svr.Get(R"(/api/generated-images/file/([^/]+))", [dir](const httplib::Request & req, httplib::Response & res) {
+        const std::string name = req.matches[1].str();
+        if (dir.empty() || !generated_image_name(name)) return send_error(res, 404, "no such image", "not_found");
+        const fs::path p = fs::u8path(dir) / name;
+        std::error_code ec;
+        if (!fs::is_regular_file(p, ec)) return send_error(res, 404, "no such image", "not_found");
+        const std::string bytes = read_whole(p);
+        if (bytes.empty()) return send_error(res, 404, "no such image", "not_found");
+        res.set_content(bytes, "image/png");
+        res.set_header("Content-Disposition", "inline");
+    });
+
+    // The /imagine images kept with a conversation: [{id, file, prompt, after}].
+    svr.Get(R"(/api/generated-images/chat/([^/]+))", [dir, store](const httplib::Request & req, httplib::Response & res) {
+        const std::string id = req.matches[1].str();
+        json conv;
+        if (!store->conversation(id, conv)) return send_error(res, 404, "no such conversation", "not_found");
+        if (hidden_from(req, conv)) return refuse_remote(res);
+        if (chat_hidden(conv)) return refuse_chat_tier(res);
+        json all = dir.empty() ? json() : json::parse(read_whole(fs::u8path(dir) / "chats.json"), nullptr, false);
+        if (all.is_object() && all.contains(id) && all[id].is_array()) return send_json(res, all[id]);
+        send_json(res, json::array());
+    });
+
+    // /imagine from a client on the network: the app's tool server draws the image and keeps it with
+    // the conversation, as the desktop window's /imagine does. Body {conversation, prompt, after}, and
+    // for /edit optionally referenceFile (a saved image's bare name) or referenceImage (a data URL).
+    svr.Post("/api/generated-images/imagine", [mcp_path, store](const httplib::Request & req, httplib::Response & res) {
+        json b = json::parse(req.body, nullptr, false);
+        if (!b.is_object() || !b.contains("conversation") || !b["conversation"].is_string() ||
+            !b.contains("prompt") || !b["prompt"].is_string())
+            return send_error(res, 400, "expected a conversation and a prompt", "invalid_request");
+        json conv;
+        if (!store->conversation(b["conversation"].get<std::string>(), conv))
+            return send_error(res, 404, "no such conversation", "not_found");
+        if (hidden_from(req, conv)) return refuse_remote(res);
+        if (chat_hidden(conv)) return refuse_chat_tier(res);
+        ToolsEndpoint e;
+        if (!tools_endpoint(mcp_path, e)) return send_error(res, 404, "this server has no image generation", "no_images");
+        httplib::Client cli(e.origin);
+        cli.set_connection_timeout(2, 0);
+        cli.set_read_timeout(600, 0);
+        httplib::Headers headers;
+        if (!e.auth.empty()) headers.emplace("Authorization", e.auth);
+        httplib::Result r = cli.Post("/manage/imagine", headers, b.dump(), "application/json");
+        if (!r) return send_error(res, 502, "the app's tool server did not answer", "tools_unreachable");
+        if (r->status == 404) return send_error(res, 404, "this server has no image generation", "no_images");
+        res.status = r->status;
+        res.set_content(r->body, "application/json");
+    });
+}
+
 void register_agent_routes(httplib::Server & svr, const AgentRouteDeps & d) {
     register_conversation_routes(svr, d);
     register_workspace_routes(svr, d);
     register_schedule_routes(svr, d);
     register_connect_routes(svr, d);
     register_tools_routes(svr, d);
+    register_generated_image_routes(svr, d);
 }
 
 ConnectFacts local_connect_facts(const AgentRouteDeps & d) {

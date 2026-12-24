@@ -157,7 +157,7 @@
         {/if}
       {/each}
 
-      {#if imageChat.working}<p class="muted small imagine-status" role="status">{t('imagegen.working')}</p>{/if}
+      {#if imageChat.working}<p class="muted small imagine-status" role="status">{imageChat.editing ? t('imagegen.editing') : t('imagegen.working')}</p>{/if}
       {#if imageChat.error}<p class="imagine-status error" role="alert">{t('imagegen.failed', { message: imageChat.error })}</p>{/if}
 
       {#if waiting}<Waiting />{/if}

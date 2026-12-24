@@ -1,7 +1,7 @@
 // The chat's /imagine images (Windows app, desktop/image_gen.h): kept by the app with each
 // conversation, and shown in it after the item each follows. Held here, not among the server's
 // items, so the server's events never drop them.
-import { imageGen, type ChatImage } from '../lib/imageGen';
+import { imageGen, latestImage, type ChatImage, type ImageReference } from '../lib/imageGen';
 import { agent } from './agent.svelte';
 
 export interface ShownImage extends ChatImage {
@@ -14,6 +14,8 @@ class ImageChatStore {
   images = $state<ShownImage[]>([]);
   working = $state(false);
   error = $state('');
+  /** /edit is running, so the status says it is editing. */
+  editing = $state(false);
 
   /** Loads the images kept with a conversation. */
   async load(conversation: string): Promise<void> {
@@ -42,16 +44,23 @@ class ImageChatStore {
     }
   }
 
-  /** /imagine: draws the prompt and keeps the image with the open conversation. */
-  async imagine(prompt: string): Promise<boolean> {
+  /** Shows a message in the chat where a failed /imagine or /edit would say what went wrong. */
+  fail(message: string): void {
+    this.error = message;
+  }
+
+  /** /imagine: draws the prompt and keeps the image with the open conversation. With a [reference],
+   *  /edit: the image it names is edited instead. */
+  async imagine(prompt: string, reference?: ImageReference): Promise<boolean> {
     if (this.working) return false;
     this.working = true;
+    this.editing = !!reference;
     this.error = '';
     try {
       const id = await agent.ensureConversation(prompt);
       if (this.conversation !== id) await this.load(id);
       const last = agent.items[agent.items.length - 1];
-      const r = await imageGen.remember(prompt, id, last?.id ?? '');
+      const r = await imageGen.remember(prompt, id, last?.id ?? '', reference);
       if (!r.ok || !r.file || !r.id) {
         this.error = r.message ?? '';
         return false;
@@ -64,8 +73,21 @@ class ImageChatStore {
       return false;
     } finally {
       this.working = false;
+      this.editing = false;
     }
   }
+
+  /** The latest generated image of the open conversation, '' when it has none. */
+  async latest(conversation: string): Promise<string> {
+    if (conversation && this.conversation !== conversation) await this.load(conversation);
+    const images = conversation && this.conversation === conversation ? this.images : [];
+    const items = conversation && agent.currentId && agent.currentId !== conversation ? [] : agent.items;
+    return latestImage(
+      items.map((i) => (i.kind === 'tool' ? { id: i.id, kind: i.kind, state: i.state, result: i.result } : { id: i.id, kind: i.kind })),
+      images,
+    );
+  }
+
 }
 
 export const imageChat = new ImageChatStore();

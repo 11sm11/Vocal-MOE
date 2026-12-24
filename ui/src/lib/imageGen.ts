@@ -36,6 +36,12 @@ export interface ImageGenPatch {
   profiles?: Partial<Record<ImagePresetId, Partial<ImageProfile>>>;
 }
 
+/** The image /edit works from: a saved image's bare file name, or an attached image as a data URL. */
+export interface ImageReference {
+  referenceFile?: string;
+  referenceImage?: string;
+}
+
 export interface ImageResult {
   ok: boolean;
   message?: string;
@@ -68,9 +74,12 @@ async function call<T>(name: string, args: unknown[], scope: unknown): Promise<T
 export const imageGen = {
   state: (scope: unknown = globalThis) => call<ImageGenState>('imageState', [], scope),
   set: (patch: ImageGenPatch, scope: unknown = globalThis) => call<ImageGenState>('imageSet', [patch], scope),
-  /** Generates an image and keeps it with the conversation, after the item it follows. */
-  remember: (prompt: string, conversation: string, after: string, scope: unknown = globalThis) =>
-    call<ImageResult>('imageRemember', [prompt, conversation, after], scope),
+  /** Generates an image and keeps it with the conversation, after the item it follows. With a
+   *  [reference] ({referenceFile} or {referenceImage}), the image it names is edited instead (/edit). */
+  remember: (prompt: string, conversation: string, after: string, reference?: ImageReference, scope: unknown = globalThis) =>
+    reference
+      ? call<ImageResult>('imageRemember', [prompt, conversation, after, reference], scope)
+      : call<ImageResult>('imageRemember', [prompt, conversation, after], scope),
   read: (file: string, scope: unknown = globalThis) => call<string>('imageRead', [file], scope),
   chat: (conversation: string, scope: unknown = globalThis) => call<ChatImage[]>('imageChat', [conversation], scope),
 };
@@ -79,6 +88,32 @@ export const imageGen = {
 export function imaginePrompt(text: string): string | null {
   const m = /^\/imagine(?:\s+([\s\S]*))?$/i.exec(text.trim());
   return m ? (m[1] ?? '').trim() : null;
+}
+
+/** The instructions of a chat message that is the /edit command, or null when it is not one. */
+export function editPrompt(text: string): string | null {
+  const m = /^\/edit(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  return m ? (m[1] ?? '').trim() : null;
+}
+
+/** The latest generated image of a conversation, by the transcript's order: the /imagine and /edit
+ *  images kept with it, and the images of finished generate_image tool calls. '' when there is none. */
+export function latestImage(
+  items: readonly { id: string; kind: string; state?: string; result?: string }[],
+  images: readonly ChatImage[],
+): string {
+  const known = new Set(items.map((i) => i.id));
+  let latest = '';
+  // Images whose item is gone or that came before any item go first, as the transcript shows them.
+  for (const im of images) if (!im.after || !known.has(im.after)) latest = im.file;
+  for (const it of items) {
+    if (it.kind === 'tool' && it.state === 'done') {
+      const made = toolImages(it.result);
+      if (made.length) latest = made[made.length - 1];
+    }
+    for (const im of images) if (im.after && im.after === it.id) latest = im.file;
+  }
+  return latest;
 }
 
 const MARKER = /\[\[vocalmoe-image:([A-Za-z0-9._-]+\.png)\]\]/g;

@@ -34,6 +34,9 @@ struct AgentRouteDeps {
     // The MCP servers' config (<data>/mcp.json): names the Windows app's tool server, whose
     // Settings > Tools bmoe-server passes on to a browser over /api/tools/*.
     std::string mcp_config_path;
+    // The data folder: holds generated_images, the images the Windows app's local image generation
+    // saved, which /api/generated-images/* serves to a client on the network (Vocal MOE Remote).
+    std::string data_dir;
 };
 
 // The facts an agent's settings are written from, for an agent on this computer: this server's

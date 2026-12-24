@@ -44,6 +44,7 @@ struct SessionConfig {
     // See RunConfig::mmproj.
     std::string mmproj;
     int image_max_tokens = 0; // the most tokens one image may take, 0 = the projector's own cap. See RunConfig.
+    LoraConfig lora;          // an adapter applied to the model. See RunConfig::lora.
     int n_threads = 4;
     int n_threads_batch = 0; // 0 = same as n_threads. See RunConfig::n_threads_batch.
     int n_ctx = 2048;
@@ -197,8 +198,9 @@ struct GenerateRequest {
     int n_probs = 0;
     // Feed `prompt` as written, with no chat template, on a session opened with chat turns: a plain
     // text completion (llama-server's /completion, OpenAI's /v1/completions). The turn neither reads
-    // nor keeps the engine-held conversation, and the context's record of a conversation does not
-    // describe it, so it needs clear_kv: the next chat turn then prefills from an empty context.
+    // nor keeps the engine-held conversation. Its tokens are diffed against what the context holds
+    // like any turn's: with clear_kv=false a prompt that repeats or extends the last one prefills only
+    // what changed, and a chat turn after it keeps whatever prefix still matches.
     // Exclusive of `messages`, `tools`, `json_schema` and `grammar`, which all speak through the template.
     bool raw = false;
     // Whether the model may call more than one of `tools` in this turn (OpenAI's parallel_tool_calls).

@@ -1,7 +1,8 @@
 <script lang="ts">
   // The left column (docs/screens.md, "Layout"): the mark, New conversation, the way to
   // every other screen, the conversations by workspace and by date, and at the foot the engine:
-  // the loaded model and what it is doing. Folded, it is a rail of icons; on a phone, a drawer.
+  // the loaded model, what it is doing, and its version, the one a bug report needs. Folded, it is a
+  // rail of icons; on a phone, a drawer.
   import Icon, { type IconName } from './Icon.svelte';
   import ModelCard from './ModelCard.svelte';
   import ProfileStrip from './sidebar/ProfileStrip.svelte';

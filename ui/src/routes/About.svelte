@@ -7,8 +7,10 @@
   import UpdateCheck from '../components/settings/UpdateCheck.svelte';
   import { DESKTOP_RELEASE } from '../lib/updateCheck';
   import { desktopState } from '../stores/desktop.svelte';
+  import { server } from '../stores/server.svelte';
 
-  const ENGINE_VERSION = '0.56.0';
+  const ENGINE_VERSION = '0.59.0';
+  let engineVersion = $derived(server.info?.version || ENGINE_VERSION);
 
   const LINKS = [
     {
@@ -110,7 +112,7 @@
 
   <section class="card section" aria-label={t('nav.about')}>
     <div class="meta-row top">
-      <span class="badge figure">{t('about.purpose.engineVersion', { version: ENGINE_VERSION })}</span>
+      <span class="badge figure">{t('about.purpose.engineVersion', { version: engineVersion })}</span>
       <span class="badge figure">
         {#if desktopState.info}
           {t('about.purpose.appVersion', { version: DESKTOP_RELEASE, target: desktopState.info.target })}

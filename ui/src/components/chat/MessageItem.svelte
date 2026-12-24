@@ -77,8 +77,6 @@
     {/if}
     {#if item.text}
       <div class="answer" class:writing={item.streaming}><Markdown text={item.text} /></div>
-    {:else if item.streaming && !item.reasoning}
-      <p class="muted waiting"><span class="skeleton bar"></span>{t('message.reading')}</p>
     {/if}
     {#if !item.streaming && item.text && agent.metrics[item.id]}
       <!-- How it ran: closed, only the way in; the figures are behind it, never under the answer. -->
@@ -201,17 +199,6 @@
     margin-top: var(--s2);
     color: var(--muted);
     font-size: var(--fs-md);
-  }
-  .waiting {
-    display: flex;
-    align-items: center;
-    gap: var(--s2);
-    margin: 0;
-  }
-  .bar {
-    width: 3rem;
-    height: 0.5rem;
-    min-height: 0.5rem;
   }
   /* The answer's actions and figures: one quiet line of small words under it, nothing boxed. */
   .foot {

@@ -15,7 +15,9 @@
   import Waiting from '../components/chat/Waiting.svelte';
   import { modelTitle } from '../lib/modelName';
   import { contextAdvice } from '../lib/context';
+  import { justEnded } from '../lib/ended.svelte';
   import { blocks, latestFile } from '../lib/items';
+  import { LOGO } from '../lib/logo';
   import { agent } from '../stores/agent.svelte';
   import { preview } from '../stores/preview.svelte';
   import { t, tp } from '../lib/text';
@@ -41,14 +43,13 @@
     return '';
   });
   let file = $derived(latestFile(agent.items));
-  // The round runs and nothing of its answer shows yet: the place the answer will take says so.
-  let waiting = $derived.by(() => {
-    if (agent.sending) return true;
-    if (!agent.running || agent.current?.state === 'waiting') return false;
+  // Moe stays at the conversation's end for the whole round, and is glad a moment once it is answered
+  // (a stop or a failure ends on a notice, not on an answer).
+  let inRound = $derived(agent.sending || agent.running);
+  const ended = justEnded(() => inRound, () => agent.currentId, LOGO.motion.gladMs);
+  let answered = $derived.by(() => {
     const last = agent.items[agent.items.length - 1];
-    if (!last) return true;
-    if (last.kind === 'assistant') return !last.text && !last.reasoning;
-    return last.kind === 'user' || (last.kind === 'tool' && last.state !== 'composing');
+    return ended.since && last?.kind === 'assistant' && !!last.text && !agent.actionError;
   });
   let ctx = $derived(contextAdvice(server.info?.model, server.params));
   let ws = $derived(agent.workspaces.find((w) => w.id === agent.workspace) ?? null);
@@ -93,8 +94,7 @@
 
 <SystemPrompt bind:open={showSystem} />
 
-<!-- The conversation lies on the bench too: the mat's fine lines only, quiet behind the words. -->
-<div class="conversation mat quiet">
+<div class="conversation">
   <header class="head">
     <h1 title={title}>{title}</h1>
     {#if ws}<span class="badge" title={ws.path}><Icon name="folder" size={13} />{ws.name}</span>{/if}
@@ -160,7 +160,7 @@
       {#if imageChat.working}<p class="muted small imagine-status" role="status">{imageChat.editing ? t('imagegen.editing') : t('imagegen.working')}</p>{/if}
       {#if imageChat.error}<p class="imagine-status error" role="alert">{t('imagegen.failed', { message: imageChat.error })}</p>{/if}
 
-      {#if waiting}<Waiting />{/if}
+      {#if inRound || answered}<Waiting done={!inRound} gone={!inRound && !ended.now} />{/if}
 
       {#each decisions.list as d (d.id)}
         <section class="decision card" aria-label={t('choose.result')}>

@@ -107,6 +107,15 @@ bool is_chat_route(const std::string & method, const std::string & path) {
     const std::string m = method == "HEAD" ? "GET" : method;
     if (path == "/api/info" || path == "/api/events") return m == "GET";
     if (path == "/api/conversations") return m == "GET" || m == "POST";
+    // Images made on this PC, shown by a chat client such as Vocal MOE Remote.
+    if (path == "/api/generated-images/imagine") return m == "POST";
+    for (const char * p : {"/api/generated-images/file/", "/api/generated-images/chat/"}) {
+        const std::string pre = p;
+        if (path.compare(0, pre.size(), pre) == 0) {
+            const std::string name = path.substr(pre.size());
+            return m == "GET" && !name.empty() && name.find('/') == std::string::npos;
+        }
+    }
     static const std::string prefix = "/api/conversations/";
     if (path.compare(0, prefix.size(), prefix) != 0) return false;
     const std::string rest = path.substr(prefix.size());

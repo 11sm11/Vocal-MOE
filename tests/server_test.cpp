@@ -1746,6 +1746,29 @@ static void access_tests() {
         check(!is_chat_route("POST", "/api/info") && !is_chat_route("GET", "/api/conversations/c1/messages") &&
                   !is_chat_route("GET", "/api/conversations/") && !is_chat_route("GET", "/api/conversations/c1/stop/x"),
               "chat routes are matched by method and exact shape");
+        for (const auto & [m, path] : {std::pair{"GET", "/api/generated-images/file/a.png"},
+                                      std::pair{"HEAD", "/api/generated-images/file/a.png"},
+                                      std::pair{"GET", "/api/generated-images/chat/c1"},
+                                      std::pair{"HEAD", "/api/generated-images/chat/c1"},
+                                      std::pair{"POST", "/api/generated-images/imagine"}}) {
+            const AccessDecision d = check_access(both, with(m, path, "family"));
+            check(is_chat_route(m, path) && d.allowed() && chat_tier_request(),
+                  std::string("the chat password opens ") + m + " " + path);
+        }
+        for (const auto & [m, path] : {std::pair{"POST", "/api/generated-images/file/a.png"},
+                                      std::pair{"DELETE", "/api/generated-images/file/a.png"},
+                                      std::pair{"GET", "/api/generated-images/imagine"},
+                                      std::pair{"POST", "/api/generated-images/chat/c1"},
+                                      std::pair{"GET", "/api/generated-images/file/"},
+                                      std::pair{"GET", "/api/generated-images/file/a/b"},
+                                      std::pair{"GET", "/api/generated-images/chat/"},
+                                      std::pair{"GET", "/api/generated-images/chat/c1/x"},
+                                      std::pair{"GET", "/api/generated-images"},
+                                      std::pair{"GET", "/api/generated-images/other/a.png"}}) {
+            const AccessDecision d = check_access(both, with(m, path, "family"));
+            check(!is_chat_route(m, path) && d.status == 403 && d.code == "chat_only",
+                  std::string("the chat password gets 403 chat_only on ") + m + " " + path);
+        }
     }
 
     check(launch_refusal("127.0.0.1", "", false).empty() && launch_refusal("localhost", "", false).empty() &&

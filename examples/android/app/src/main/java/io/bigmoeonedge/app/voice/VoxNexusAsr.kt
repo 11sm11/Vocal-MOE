@@ -4,10 +4,13 @@ import ai.voxnexus.asr.demo.VoxNexusAsrBridge
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.net.Uri
+import android.os.Build
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -222,7 +225,7 @@ object VoxNexusAsr {
                 }
                 if (listenCancelled.get() || !isActive) return@launch
 
-                recorder = createAudioRecord()
+                recorder = createAudioRecord(app)
                 if (recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) {
                     recorder?.release()
                     deliverMain { onProblem("Could not open the microphone for VoxNexus.") }
@@ -370,8 +373,36 @@ object VoxNexusAsr {
         }
     }
 
+    /**
+     * Bluetooth headset mic: Voice.kt routes the headset (communication device / SCO) before this
+     * listen starts. While that route is held, capture with VOICE_COMMUNICATION and pin the
+     * recorder to the headset's input, because VOICE_RECOGNITION can stay on the phone's mic.
+     * Returns the headset input device, or null when no Bluetooth headset route is active.
+     */
+    @Suppress("DEPRECATION")
+    private fun bluetoothHeadsetInput(ctx: Context): Pair<Boolean, AudioDeviceInfo?> {
+        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false to null
+        val routed = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val d = am.communicationDevice
+                d != null && isBluetoothHeadsetType(d.type)
+            } else {
+                am.isBluetoothScoOn
+            }
+        }.getOrDefault(false)
+        if (!routed) return false to null
+        val input = runCatching {
+            am.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { isBluetoothHeadsetType(it.type) }
+        }.getOrNull()
+        return true to input
+    }
+
+    private fun isBluetoothHeadsetType(type: Int): Boolean =
+        type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+
     @Suppress("MissingPermission")
-    private fun createAudioRecord(): AudioRecord? {
+    private fun createAudioRecord(ctx: Context): AudioRecord? {
         val minBuf = AudioRecord.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
@@ -379,7 +410,17 @@ object VoxNexusAsr {
         )
         if (minBuf <= 0) return null
         val bufSize = maxOf(minBuf, CHUNK_SAMPLES * 2 * 4)
-        for (source in listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)) {
+        val (btRouted, btInput) = bluetoothHeadsetInput(ctx)
+        val sources = if (btRouted) {
+            listOf(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC,
+            )
+        } else {
+            listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)
+        }
+        for (source in sources) {
             val rec = try {
                 AudioRecord(
                     source,
@@ -391,7 +432,10 @@ object VoxNexusAsr {
             } catch (_: Exception) {
                 null
             }
-            if (rec != null && rec.state == AudioRecord.STATE_INITIALIZED) return rec
+            if (rec != null && rec.state == AudioRecord.STATE_INITIALIZED) {
+                if (btInput != null) runCatching { rec.setPreferredDevice(btInput) }
+                return rec
+            }
             rec?.release()
         }
         return null

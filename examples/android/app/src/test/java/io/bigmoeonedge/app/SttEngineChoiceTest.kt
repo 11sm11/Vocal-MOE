@@ -16,6 +16,10 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 class SttEngineChoiceTest {
+    private val C = VoxNexusEndpointTracker.Decision.CONTINUE
+    private val F = VoxNexusEndpointTracker.Decision.FINALIZE
+    private val N = VoxNexusEndpointTracker.Decision.NO_SPEECH
+
 
     @get:Rule
     val tmp = TemporaryFolder()
@@ -73,59 +77,72 @@ class SttEngineChoiceTest {
         assertTrue(VoxNexusModelLayout.isExcludedZipPath("__MACOSX/mnn/._encoder.mnn"))
     }
 
-    @Test
-    fun endpointTrackerReturnsNoSpeechAfterTimeoutWithoutSpeech() {
-        val tracker = VoxNexusEndpointTracker(noSpeechTimeoutMs = 500L, postSpeechSilenceMs = 300L, maxUtteranceMs = 5_000L)
-        repeat(4) {
-            assertEquals(
-                VoxNexusEndpointTracker.Decision.CONTINUE,
-                tracker.onChunk(100L, vadSpeech = false, nativeEndpoint = false, currentText = ""),
-            )
+    private fun feed(
+        t: VoxNexusEndpointTracker,
+        ms: Long,
+        vad: Boolean,
+        text: String,
+        native: Boolean = false,
+        step: Long = 100L,
+    ): VoxNexusEndpointTracker.Decision {
+        var d = VoxNexusEndpointTracker.Decision.CONTINUE
+        var left = ms
+        while (left > 0) {
+            val c = minOf(step, left)
+            d = t.onChunk(c, vadSpeech = vad, nativeEndpoint = native, currentText = text)
+            if (d != VoxNexusEndpointTracker.Decision.CONTINUE) return d
+            left -= c
         }
-        assertEquals(
-            VoxNexusEndpointTracker.Decision.NO_SPEECH,
-            tracker.onChunk(100L, vadSpeech = false, nativeEndpoint = false, currentText = ""),
-        )
+        return d
     }
 
     @Test
-    fun endpointTrackerFinalizesOnNativeEndpointOrTrailingSilenceAfterSpeech() {
-        val t1 = VoxNexusEndpointTracker(noSpeechTimeoutMs = 5_000L, postSpeechSilenceMs = 500L, maxUtteranceMs = 10_000L)
-        assertEquals(
-            VoxNexusEndpointTracker.Decision.CONTINUE,
-            t1.onChunk(100L, vadSpeech = true, nativeEndpoint = false, currentText = "Hello"),
-        )
-        assertEquals(
-            VoxNexusEndpointTracker.Decision.FINALIZE,
-            t1.onChunk(100L, vadSpeech = false, nativeEndpoint = true, currentText = "Hello world."),
-        )
-
-        val t2 = VoxNexusEndpointTracker(noSpeechTimeoutMs = 5_000L, postSpeechSilenceMs = 300L, maxUtteranceMs = 10_000L)
-        assertEquals(
-            VoxNexusEndpointTracker.Decision.CONTINUE,
-            t2.onChunk(100L, vadSpeech = true, nativeEndpoint = false, currentText = "Testing"),
-        )
-        assertEquals(
-            VoxNexusEndpointTracker.Decision.CONTINUE,
-            t2.onChunk(200L, vadSpeech = false, nativeEndpoint = false, currentText = "Testing"),
-        )
-        assertEquals(
-            VoxNexusEndpointTracker.Decision.FINALIZE,
-            t2.onChunk(100L, vadSpeech = false, nativeEndpoint = false, currentText = "Testing"),
-        )
+    fun endpointTrackerKeepsListeningThroughTenSecondFloorDespiteNativeEndpointsAndSilence() {
+        val t = VoxNexusEndpointTracker()
+        // Speech for 2 s, then silence with native endpoints firing on every chunk.
+        assertEquals(C, feed(t, 2_000L, vad = true, text = "Hello there"))
+        assertEquals(C, feed(t, 3_000L, vad = false, text = "Hello there.", native = true))
+        assertEquals(C, feed(t, 4_900L, vad = false, text = "Hello there.", native = true))
+        // 9.9 s total: still listening.
+        assertEquals(9_900L, 2_000L + 3_000L + 4_900L)
     }
 
     @Test
-    fun endpointTrackerCapsAtMaxUtteranceDuration() {
-        val tracker = VoxNexusEndpointTracker(noSpeechTimeoutMs = 5_000L, postSpeechSilenceMs = 1_500L, maxUtteranceMs = 300L)
-        assertEquals(
-            VoxNexusEndpointTracker.Decision.CONTINUE,
-            tracker.onChunk(200L, vadSpeech = true, nativeEndpoint = false, currentText = "Long speech"),
-        )
-        assertEquals(
-            VoxNexusEndpointTracker.Decision.FINALIZE,
-            tracker.onChunk(100L, vadSpeech = true, nativeEndpoint = false, currentText = "Long speech"),
-        )
+    fun endpointTrackerStartsFiveSecondSilenceClockAtTenSeconds() {
+        val t = VoxNexusEndpointTracker()
+        assertEquals(C, feed(t, 2_000L, vad = true, text = "Hello"))
+        assertEquals(C, feed(t, 8_000L, vad = false, text = "Hello.", native = true)) // 10.0 s
+        assertEquals(C, feed(t, 4_900L, vad = false, text = "Hello.")) // 14.9 s
+        assertEquals(F, feed(t, 100L, vad = false, text = "Hello.")) // 15.0 s
+    }
+
+    @Test
+    fun endpointTrackerResetsSilenceClockWhenSpeechResumesAfterFloor() {
+        val t = VoxNexusEndpointTracker()
+        assertEquals(C, feed(t, 3_000L, vad = true, text = "First sentence"))
+        assertEquals(C, feed(t, 7_000L, vad = false, text = "First sentence.")) // 10.0 s
+        assertEquals(C, feed(t, 3_000L, vad = false, text = "First sentence.")) // 13.0 s
+        assertEquals(C, feed(t, 1_000L, vad = true, text = "First sentence. Second")) // 14.0 s, reset
+        assertEquals(C, feed(t, 4_900L, vad = false, text = "First sentence. Second one.")) // 18.9 s
+        assertEquals(F, feed(t, 100L, vad = false, text = "First sentence. Second one.")) // 19.0 s
+    }
+
+    @Test
+    fun endpointTrackerReturnsNoSpeechWhenNothingHeardByFifteenSeconds() {
+        val t = VoxNexusEndpointTracker()
+        assertEquals(C, feed(t, 10_000L, vad = false, text = ""))
+        assertEquals(C, feed(t, 4_900L, vad = false, text = ""))
+        assertEquals(N, feed(t, 100L, vad = false, text = ""))
+    }
+
+    @Test
+    fun endpointTrackerCapsAtTwoMinuteMaxUtterance() {
+        val t = VoxNexusEndpointTracker()
+        assertEquals(C, feed(t, 119_000L, vad = true, text = "Long thought", step = 1_000L))
+        assertEquals(F, feed(t, 1_000L, vad = true, text = "Long thought", step = 1_000L))
+
+        val silent = VoxNexusEndpointTracker()
+        assertEquals(N, feed(silent, 120_000L, vad = true, text = "", step = 1_000L))
         assertNotNull(VoxNexusModelLayout.HF_REPO_URL)
     }
 

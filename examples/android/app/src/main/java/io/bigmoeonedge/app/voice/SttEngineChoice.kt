@@ -70,31 +70,36 @@ internal object VoxNexusModelLayout {
 }
 
 /**
- * Lightweight endpointing state machine for streaming 16 kHz microphone audio into VoxNexus.
+ * Endpointing state machine for streaming 16 kHz microphone audio into VoxNexus.
  *
- * - Before speech begins: waits up to [noSpeechTimeoutMs], then returns [Decision.NO_SPEECH].
- * - Once speech has been detected and text is present: returns [Decision.FINALIZE] when either
- *   the native recognizer/VAD signals an endpoint or [postSpeechSilenceMs] of silence elapses.
- * - Safety cap: returns [Decision.FINALIZE] after [maxUtteranceMs] of audio.
+ * - 10-second floor ([minListenMs]): never ends the listen during the first 10 s, whatever the
+ *   native recognizer/VAD signals; speech is still tracked.
+ * - After the floor: a 5-second silence clock ([postSpeechSilenceMs]) starts at the floor and
+ *   resets whenever the VAD hears speech. Once 5 s of silence has passed, returns
+ *   [Decision.FINALIZE] if speech was heard and text is present, otherwise [Decision.NO_SPEECH].
+ * - The native endpoint signal is ignored for ending a listen (it fires on short breath pauses).
+ * - Safety cap: after [maxUtteranceMs] (2 minutes) returns [Decision.FINALIZE] if there is text,
+ *   otherwise [Decision.NO_SPEECH].
  */
 internal class VoxNexusEndpointTracker(
-    private val noSpeechTimeoutMs: Long = 8_000L,
-    private val postSpeechSilenceMs: Long = 1_500L,
-    private val maxUtteranceMs: Long = 30_000L,
+    private val minListenMs: Long = 10_000L,
+    private val postSpeechSilenceMs: Long = 5_000L,
+    private val maxUtteranceMs: Long = 120_000L,
 ) {
     enum class Decision { CONTINUE, FINALIZE, NO_SPEECH }
 
     private var elapsedMs = 0L
-    private var silenceAfterSpeechMs = 0L
+    private var silenceAfterFloorMs = 0L
     private var speechSeen = false
 
     fun onChunk(
         chunkDurationMs: Long,
         vadSpeech: Boolean,
-        nativeEndpoint: Boolean,
+        @Suppress("UNUSED_PARAMETER") nativeEndpoint: Boolean,
         currentText: String,
     ): Decision {
         val dt = chunkDurationMs.coerceAtLeast(0L)
+        val before = elapsedMs
         elapsedMs += dt
         val hasText = currentText.isNotBlank()
 
@@ -102,20 +107,23 @@ internal class VoxNexusEndpointTracker(
             speechSeen = true
         }
 
-        if (vadSpeech) {
-            silenceAfterSpeechMs = 0L
-        } else if (speechSeen) {
-            silenceAfterSpeechMs += dt
+        if (elapsedMs >= minListenMs) {
+            if (vadSpeech) {
+                silenceAfterFloorMs = 0L
+            } else {
+                // Count only the part of this chunk at or after the floor.
+                silenceAfterFloorMs += if (before >= minListenMs) dt else elapsedMs - minListenMs
+            }
         }
 
-        if (speechSeen && hasText && (nativeEndpoint || silenceAfterSpeechMs >= postSpeechSilenceMs)) {
-            return Decision.FINALIZE
-        }
         if (elapsedMs >= maxUtteranceMs) {
             return if (hasText) Decision.FINALIZE else Decision.NO_SPEECH
         }
-        if (!speechSeen && elapsedMs >= noSpeechTimeoutMs) {
-            return Decision.NO_SPEECH
+        if (elapsedMs < minListenMs) {
+            return Decision.CONTINUE
+        }
+        if (silenceAfterFloorMs >= postSpeechSilenceMs) {
+            return if (speechSeen && hasText) Decision.FINALIZE else Decision.NO_SPEECH
         }
         return Decision.CONTINUE
     }

@@ -76,11 +76,9 @@ object Voice {
     private const val KEY_BT_ASKED = "bt_asked"
     /** How long an older phone (below Android 12) waits for the headset's hands-free link before using the phone's mic. */
     private const val SCO_TIMEOUT_MS = 3000L
-    /**
-     * DarkProof voice: how long the recognizer waits in silence, after speech, before it ends the listen (10 s).
-     * Sent as EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS; a recognizer service may ignore it.
-     */
-    private const val SILENCE_COMPLETE_MS = 10_000L
+    // Listening floor and silence after (seconds), set in Settings > Input/Output Audio, for every STT listener.
+    private const val KEY_STT_LISTEN_FLOOR = "stt_listen_floor_sec"
+    private const val KEY_STT_SILENCE_AFTER = "stt_silence_after_sec"
     /** How long a finished reply waits before it is read: a tool round starts again within it. */
     private const val SETTLE_MS = 400L
     // DarkProof voice: after the last recognizer is destroyed (and the beep and the reply have ended), before a new one listens.
@@ -112,6 +110,14 @@ object Voice {
     private val _sttEngine = MutableStateFlow(STT_ANDROID)
     /** [STT_ANDROID] unless the person picked [STT_WHISPER]. */
     val sttEngine: StateFlow<String> = _sttEngine.asStateFlow()
+
+    private val _sttListenFloorSec = MutableStateFlow(STT_LISTEN_FLOOR_DEFAULT_SEC)
+    /** Listening floor in seconds (0..30, default 5): no listener ends the listen before this. */
+    val sttListenFloorSec: StateFlow<Int> = _sttListenFloorSec.asStateFlow()
+
+    private val _sttSilenceAfterSec = MutableStateFlow(STT_SILENCE_AFTER_DEFAULT_SEC)
+    /** Silence after in seconds (1..15, default 5): silence after the floor before a listen ends. */
+    val sttSilenceAfterSec: StateFlow<Int> = _sttSilenceAfterSec.asStateFlow()
 
     private val _streamOutput = MutableStateFlow(true)
     /** DarkProof voice: read a reply aloud while it is still being written (sentence by sentence). Default on. */
@@ -425,6 +431,8 @@ object Voice {
         _sttEngine.value = normalizeSttEngine(p.getString(KEY_STT, STT_ANDROID))
         _streamOutput.value = p.getBoolean(KEY_STREAM, true)
         _btMic.value = p.getBoolean(KEY_BT, true)
+        _sttListenFloorSec.value = clampSttListenFloorSec(p.getInt(KEY_STT_LISTEN_FLOOR, STT_LISTEN_FLOOR_DEFAULT_SEC))
+        _sttSilenceAfterSec.value = clampSttSilenceAfterSec(p.getInt(KEY_STT_SILENCE_AFTER, STT_SILENCE_AFTER_DEFAULT_SEC))
     }
 
     /** The reply's voice: persisted; the engine is started again with the new one (a missing one is said now). */
@@ -446,6 +454,33 @@ object Voice {
         val pick = normalizeSttEngine(engine)
         ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_STT, pick).apply()
         _sttEngine.value = pick
+    }
+
+    /** Listening floor in seconds: persisted (clamped to 0..30), used from the next listen. */
+    fun setSttListenFloorSec(ctx: Context, sec: Int) {
+        val v = clampSttListenFloorSec(sec)
+        ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY_STT_LISTEN_FLOOR, v).apply()
+        _sttListenFloorSec.value = v
+    }
+
+    /** Silence after in seconds: persisted (clamped to 1..15), used from the next listen. */
+    fun setSttSilenceAfterSec(ctx: Context, sec: Int) {
+        val v = clampSttSilenceAfterSec(sec)
+        ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt(KEY_STT_SILENCE_AFTER, v).apply()
+        _sttSilenceAfterSec.value = v
+    }
+
+    /**
+     * The listening extras for a recognizer intent (Android default, and the Whisper pop-up), from the settings:
+     * the floor as EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, and silence after as both silence extras.
+     * A recognizer service may treat these as hints or ignore them.
+     */
+    private fun Intent.putListenTiming(): Intent {
+        val floorMs = _sttListenFloorSec.value * 1_000L
+        val silenceMs = _sttSilenceAfterSec.value * 1_000L
+        return putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, floorMs)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, silenceMs)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, silenceMs)
     }
 
     /** The name a person knows an STT engine by. */
@@ -807,7 +842,7 @@ object Voice {
                 .setComponent(ComponentName(WHISPER_PACKAGE, WHISPER_ACTIVITY))
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.US.toLanguageTag())
-                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCE_COMPLETE_MS)
+                .putListenTiming()
             _listening.value = true
             fun open() {
                 try {
@@ -928,7 +963,7 @@ object Voice {
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.US.toLanguageTag())
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCE_COMPLETE_MS)
+            .putListenTiming()
             // A hint: the phone's on-device recognizer where it has one.
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         _listening.value = true

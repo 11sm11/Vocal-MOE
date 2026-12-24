@@ -128,3 +128,22 @@ internal class VoxNexusEndpointTracker(
         return Decision.CONTINUE
     }
 }
+
+/** Listening floor (seconds) for every STT listener: never ends the listen before this. Default 5 s, range 0..30 s. */
+internal const val STT_LISTEN_FLOOR_DEFAULT_SEC = 5
+internal const val STT_LISTEN_FLOOR_MIN_SEC = 0
+internal const val STT_LISTEN_FLOOR_MAX_SEC = 30
+
+/** Silence after (seconds) for every STT listener: silence after the floor before the listen ends. Default 5 s, range 1..15 s. */
+internal const val STT_SILENCE_AFTER_DEFAULT_SEC = 5
+internal const val STT_SILENCE_AFTER_MIN_SEC = 1
+internal const val STT_SILENCE_AFTER_MAX_SEC = 15
+
+internal fun clampSttListenFloorSec(sec: Int): Int =
+    sec.coerceIn(STT_LISTEN_FLOOR_MIN_SEC, STT_LISTEN_FLOOR_MAX_SEC)
+
+internal fun clampSttSilenceAfterSec(sec: Int): Int =
+    sec.coerceIn(STT_SILENCE_AFTER_MIN_SEC, STT_SILENCE_AFTER_MAX_SEC)
+
+/** Shows a setting's seconds, e.g. "5s", or "0s (off)" when the listening floor is 0. */
+internal fun sttSecondsLabel(sec: Int): String = if (sec <= 0) "0s (off)" else "${sec}s"

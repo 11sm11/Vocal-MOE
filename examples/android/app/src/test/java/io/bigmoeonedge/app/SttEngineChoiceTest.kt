@@ -97,40 +97,39 @@ class SttEngineChoiceTest {
     }
 
     @Test
-    fun endpointTrackerKeepsListeningThroughTenSecondFloorDespiteNativeEndpointsAndSilence() {
+    fun endpointTrackerKeepsListeningThroughFiveSecondFloorDespiteNativeEndpointsAndSilence() {
         val t = VoxNexusEndpointTracker()
         // Speech for 2 s, then silence with native endpoints firing on every chunk.
         assertEquals(C, feed(t, 2_000L, vad = true, text = "Hello there"))
-        assertEquals(C, feed(t, 3_000L, vad = false, text = "Hello there.", native = true))
-        assertEquals(C, feed(t, 4_900L, vad = false, text = "Hello there.", native = true))
-        // 9.9 s total: still listening.
-        assertEquals(9_900L, 2_000L + 3_000L + 4_900L)
+        assertEquals(C, feed(t, 2_900L, vad = false, text = "Hello there.", native = true))
+        // 4.9 s total: still listening.
+        assertEquals(4_900L, 2_000L + 2_900L)
     }
 
     @Test
-    fun endpointTrackerStartsFiveSecondSilenceClockAtTenSeconds() {
+    fun endpointTrackerStartsFiveSecondSilenceClockAtFiveSeconds() {
         val t = VoxNexusEndpointTracker()
         assertEquals(C, feed(t, 2_000L, vad = true, text = "Hello"))
-        assertEquals(C, feed(t, 8_000L, vad = false, text = "Hello.", native = true)) // 10.0 s
-        assertEquals(C, feed(t, 4_900L, vad = false, text = "Hello.")) // 14.9 s
-        assertEquals(F, feed(t, 100L, vad = false, text = "Hello.")) // 15.0 s
+        assertEquals(C, feed(t, 3_000L, vad = false, text = "Hello.", native = true)) // 5.0 s
+        assertEquals(C, feed(t, 4_900L, vad = false, text = "Hello.")) // 9.9 s
+        assertEquals(F, feed(t, 100L, vad = false, text = "Hello.")) // 10.0 s
     }
 
     @Test
     fun endpointTrackerResetsSilenceClockWhenSpeechResumesAfterFloor() {
         val t = VoxNexusEndpointTracker()
-        assertEquals(C, feed(t, 3_000L, vad = true, text = "First sentence"))
-        assertEquals(C, feed(t, 7_000L, vad = false, text = "First sentence.")) // 10.0 s
-        assertEquals(C, feed(t, 3_000L, vad = false, text = "First sentence.")) // 13.0 s
-        assertEquals(C, feed(t, 1_000L, vad = true, text = "First sentence. Second")) // 14.0 s, reset
-        assertEquals(C, feed(t, 4_900L, vad = false, text = "First sentence. Second one.")) // 18.9 s
-        assertEquals(F, feed(t, 100L, vad = false, text = "First sentence. Second one.")) // 19.0 s
+        assertEquals(C, feed(t, 2_000L, vad = true, text = "First sentence"))
+        assertEquals(C, feed(t, 3_000L, vad = false, text = "First sentence.")) // 5.0 s
+        assertEquals(C, feed(t, 3_000L, vad = false, text = "First sentence.")) // 8.0 s
+        assertEquals(C, feed(t, 1_000L, vad = true, text = "First sentence. Second")) // 9.0 s, reset at 8.0 s
+        assertEquals(C, feed(t, 4_900L, vad = false, text = "First sentence. Second one.")) // 13.9 s
+        assertEquals(F, feed(t, 100L, vad = false, text = "First sentence. Second one.")) // 14.0 s
     }
 
     @Test
-    fun endpointTrackerReturnsNoSpeechWhenNothingHeardByFifteenSeconds() {
+    fun endpointTrackerReturnsNoSpeechWhenNothingHeardByTenSeconds() {
         val t = VoxNexusEndpointTracker()
-        assertEquals(C, feed(t, 10_000L, vad = false, text = ""))
+        assertEquals(C, feed(t, 5_000L, vad = false, text = ""))
         assertEquals(C, feed(t, 4_900L, vad = false, text = ""))
         assertEquals(N, feed(t, 100L, vad = false, text = ""))
     }

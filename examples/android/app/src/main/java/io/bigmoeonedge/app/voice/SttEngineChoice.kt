@@ -72,7 +72,7 @@ internal object VoxNexusModelLayout {
 /**
  * Endpointing state machine for streaming 16 kHz microphone audio into VoxNexus.
  *
- * - 10-second floor ([minListenMs]): never ends the listen during the first 10 s, whatever the
+ * - 5-second floor ([minListenMs]): never ends the listen during the first 5 s, whatever the
  *   native recognizer/VAD signals; speech is still tracked.
  * - After the floor: a 5-second silence clock ([postSpeechSilenceMs]) starts at the floor and
  *   resets whenever the VAD hears speech. Once 5 s of silence has passed, returns
@@ -82,7 +82,7 @@ internal object VoxNexusModelLayout {
  *   otherwise [Decision.NO_SPEECH].
  */
 internal class VoxNexusEndpointTracker(
-    private val minListenMs: Long = 10_000L,
+    private val minListenMs: Long = 5_000L,
     private val postSpeechSilenceMs: Long = 5_000L,
     private val maxUtteranceMs: Long = 120_000L,
 ) {

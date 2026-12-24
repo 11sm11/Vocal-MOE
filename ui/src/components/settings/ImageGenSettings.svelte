@@ -119,6 +119,22 @@
 {/if}
 
 <style>
+  /* Label over its full-width field. Without this the label's words, the input and the help text
+     sat inline and wrapped against each other. */
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s1);
+    min-width: 0;
+    padding: var(--s2) 0;
+  }
+  .field > span:first-child {
+    font-weight: 550;
+  }
+  .field input {
+    width: 100%;
+    min-width: 0;
+  }
   .numbers {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));

@@ -23,7 +23,6 @@
 
 <section class="section" aria-labelledby="app-title">
   <h2 id="app-title">{t('settings.app')}</h2>
-  {#if desktopState.info}<p class="muted small">{t('app.version', { version: desktopState.info.version, target: desktopState.info.target })}</p>{/if}
   <div class="setting">
     <label class="what" for="tray">
       <span class="label">{t('app.tray')}</span>

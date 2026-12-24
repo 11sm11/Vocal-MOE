@@ -2,7 +2,6 @@
   // Settings (docs/screens.md, "Settings"): the UI's own (appearance, the desktop app), the saved
   // providers, graphics backends, every engine tunable a form offers, and Metrics. A link to one parameter (`#/settings/<key>`) opens the engine section on it.
   import AppSettings from '../components/settings/AppSettings.svelte';
-  import UpdateCheck from '../components/settings/UpdateCheck.svelte';
   import Appearance from '../components/settings/Appearance.svelte';
   import Documents from '../components/settings/Documents.svelte';
   import VoiceSettings from '../components/settings/VoiceSettings.svelte';
@@ -20,7 +19,7 @@
   import { onMachine } from '../lib/schema';
   import { keyHref } from '../lib/route';
 
-  const ALL_SECTIONS = ['general', 'providers', 'system', 'engine', 'metrics'] as const;
+  const ALL_SECTIONS = ['general', 'tools', 'providers', 'system', 'engine', 'metrics'] as const;
   type Section = (typeof ALL_SECTIONS)[number];
   // Metrics is always a section, on every front-end: a switch elsewhere hid it (#465).
   const sections = ALL_SECTIONS;
@@ -59,11 +58,11 @@
         {#if desktopState.present}<Network />{/if}
         <Appearance />
         {#if desktopState.present}<AppSettings />{/if}
-        {#if desktopState.present}<UpdateCheck />{/if}
         <Documents />
+        <VoiceSettings />
+      {:else if section === 'tools'}
         <ToolsSettings />
         <ImageGenSettings />
-        <VoiceSettings />
       {:else if section === 'providers'}
         <Providers />
       {:else if section === 'system'}

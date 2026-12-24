@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Settings > General > Check for updates (Windows app): asks GitHub for the newest release with a
+  // About > Check for updates (Windows app): asks GitHub for the newest release with a
   // Windows installer and compares it with this build (lib/updateCheck). Nothing checks in the background.
   import {
     DESKTOP_RELEASE,
@@ -38,8 +38,7 @@
 </script>
 
 {#if available}
-  <section class="section" aria-labelledby="updates-title">
-    <h2 id="updates-title">{t('updates.title')}</h2>
+  <div class="updates">
     <div class="setting">
       <div class="what">
         <span class="label">{t('updates.current', { version: DESKTOP_RELEASE })}</span>
@@ -58,10 +57,15 @@
       {/if}
     {/if}
     {#if error}<p class="err small" role="alert">{error}</p>{/if}
-  </section>
+  </div>
 {/if}
 
 <style>
+  /* Inside the About version card: no heading or card of its own, and no rule above the first row. */
+  .updates .setting {
+    border-top: none;
+    padding-bottom: 0;
+  }
   .err {
     color: var(--err);
   }

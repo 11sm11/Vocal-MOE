@@ -4,6 +4,8 @@
   import Icon from '../components/Icon.svelte';
   import { copier } from '../lib/clipboard';
   import { t } from '../lib/text';
+  import UpdateCheck from '../components/settings/UpdateCheck.svelte';
+  import { DESKTOP_RELEASE } from '../lib/updateCheck';
   import { desktopState } from '../stores/desktop.svelte';
 
   const ENGINE_VERSION = '0.56.0';
@@ -13,6 +15,16 @@
       nameKey: 'about.links.remote.name',
       descKey: 'about.links.remote.desc',
       url: 'https://github.com/11sm11/Vocal-MOE-Remote',
+    },
+    {
+      nameKey: 'about.links.neuvoiceWindows.name',
+      descKey: 'about.links.neuvoiceWindows.desc',
+      url: 'https://github.com/11sm11/NeuVoice-Windows',
+    },
+    {
+      nameKey: 'about.links.neuvoiceAndroid.name',
+      descKey: 'about.links.neuvoiceAndroid.desc',
+      url: 'https://github.com/11sm11/NeuVoice-Android',
     },
     {
       nameKey: 'about.links.repo.name',
@@ -96,17 +108,23 @@
     <p>{t('about.lead')}</p>
   </div>
 
+  <section class="card section" aria-label={t('nav.about')}>
+    <div class="meta-row top">
+      <span class="badge figure">{t('about.purpose.engineVersion', { version: ENGINE_VERSION })}</span>
+      <span class="badge figure">
+        {#if desktopState.info}
+          {t('about.purpose.appVersion', { version: DESKTOP_RELEASE, target: desktopState.info.target })}
+        {:else}
+          {t('about.purpose.appVersionOnly', { version: DESKTOP_RELEASE })}
+        {/if}
+      </span>
+    </div>
+    <UpdateCheck />
+  </section>
+
   <section class="card section" aria-labelledby="about-purpose">
     <h2 id="about-purpose">{t('about.purpose.title')}</h2>
     <p>{t('about.purpose.body')}</p>
-    <div class="meta-row">
-      <span class="badge figure">{t('about.purpose.engineVersion', { version: ENGINE_VERSION })}</span>
-      {#if desktopState.info}
-        <span class="badge figure">
-          {t('about.purpose.appVersion', { version: desktopState.info.version, target: desktopState.info.target })}
-        </span>
-      {/if}
-    </div>
     <p class="muted small">{t('about.purpose.license')}</p>
   </section>
 
@@ -222,6 +240,9 @@
     flex-wrap: wrap;
     gap: var(--s2);
     margin: var(--s3) 0 var(--s2);
+  }
+  .meta-row.top {
+    margin: 0;
   }
   .sheet {
     margin: var(--s2) 0 0;

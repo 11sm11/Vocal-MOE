@@ -213,3 +213,36 @@ export function createDictationController(
     },
   };
 }
+
+// Windows speech (SAPI 5) through the desktop app (lib/desktop ttsVoices/ttsSpeak/ttsStop/ttsStatus),
+// which lists the classic SAPI 5 voices, NeuVoice among them, that window.speechSynthesis does not.
+
+/** What the app's ttsVoices answers. */
+export interface NativeTtsVoices {
+  available?: boolean;
+  voices?: { voiceURI?: unknown; name?: unknown; lang?: unknown; isDefault?: unknown }[];
+}
+
+/** The app's SAPI 5 voices as dropdown options; [] when the app has no Windows speech. */
+export function nativeTtsVoices(answer: unknown): { available: boolean; voices: VoiceOption[] } {
+  const a = answer as NativeTtsVoices | null | undefined;
+  if (!a || typeof a !== 'object' || a.available !== true || !Array.isArray(a.voices)) return { available: false, voices: [] };
+  const voices: VoiceOption[] = [];
+  for (const v of a.voices) {
+    if (!v || typeof v.voiceURI !== 'string' || !v.voiceURI) continue;
+    voices.push({
+      voiceURI: v.voiceURI,
+      name: typeof v.name === 'string' && v.name ? v.name : v.voiceURI,
+      lang: typeof v.lang === 'string' && v.lang ? v.lang : 'en-US',
+    });
+  }
+  return { available: true, voices };
+}
+
+/** The desktop bridge's Windows speech calls, when this page runs in an app that has them. */
+export interface NativeTtsBridge {
+  ttsVoices(): Promise<unknown>;
+  ttsSpeak(text: string, voiceURI: string, rate: number): Promise<unknown>;
+  ttsStop(): Promise<unknown>;
+  ttsStatus(): Promise<unknown>;
+}

@@ -5,10 +5,13 @@ import {
   isSttSupported,
   isTtsSupported,
   listSpeechVoices,
+  nativeTtsVoices,
+  stripMarkdownForSpeech,
   speakText,
   stopSpeaking as cancelSpeech,
   type VoiceOption,
 } from '../lib/voice';
+import { desktop, desktopBridge, desktopHas } from '../lib/desktop';
 
 const STORAGE_KEY = 'vocal_moe.voice';
 
@@ -57,11 +60,55 @@ class VoiceStore {
       if (this.ttsAvailable && 'speechSynthesis' in window) {
         window.speechSynthesis.addEventListener?.('voiceschanged', () => this.refreshVoices());
       }
+      void this.useNativeTts();
     }
   }
 
+  /** Windows speech (SAPI 5) through the desktop app, when the app has it; else window.speechSynthesis. */
+  private native = false;
+  private poll: ReturnType<typeof setInterval> | null = null;
+  private utterance = 0;
+
+  private async useNativeTts(): Promise<void> {
+    const b = desktopBridge();
+    if (!b || !desktopHas('ttsVoices')) return;
+    const found = nativeTtsVoices(await desktop.ttsVoices());
+    if (!found.available) return;
+    this.native = true;
+    this.ttsAvailable = true;
+    this.voices = found.voices;
+  }
+
   refreshVoices(): void {
+    if (this.native) {
+      void desktop.ttsVoices()
+        .then((a) => {
+          const found = nativeTtsVoices(a);
+          if (found.available) this.voices = found.voices;
+        });
+      return;
+    }
     this.voices = listSpeechVoices();
+  }
+
+  private stopPolling(): void {
+    if (this.poll !== null) clearInterval(this.poll);
+    this.poll = null;
+  }
+
+  /** Clears `speaking` once Windows speech has finished. */
+  private watchNative(id: number): void {
+    this.stopPolling();
+    this.poll = setInterval(() => {
+      void desktop.ttsStatus()
+        .then((s) => {
+          if (id !== this.utterance) return;
+          if (!(s as { speaking?: boolean } | null)?.speaking) {
+            this.stopPolling();
+            this.speaking = false;
+          }
+        });
+    }, 300);
   }
 
   private persist(): void {
@@ -98,6 +145,7 @@ class VoiceStore {
 
   speak(text: string): boolean {
     if (!this.ttsAvailable || !this.ttsEnabled) return false;
+    if (this.native) return this.speakNative(text);
     return speakText(text, {
       voiceURI: this.voiceURI || undefined,
       rate: this.rate,
@@ -107,7 +155,32 @@ class VoiceStore {
     });
   }
 
+  private speakNative(text: string): boolean {
+    const cleaned = stripMarkdownForSpeech(text);
+    if (!cleaned) return false;
+    const id = ++this.utterance;
+    this.stopPolling();
+    this.speaking = true;
+    void desktop.ttsSpeak(cleaned, this.voiceURI, this.rate)
+      .then((r) => {
+        if (id !== this.utterance) return;
+        if ((r as { ok?: boolean } | null)?.ok !== true) {
+          this.speaking = false;
+          return;
+        }
+        this.watchNative(id);
+      });
+    return true;
+  }
+
   stopSpeaking(): void {
+    if (this.native) {
+      this.utterance++;
+      this.stopPolling();
+      void desktop.ttsStop();
+      this.speaking = false;
+      return;
+    }
     cancelSpeech();
     this.speaking = false;
   }

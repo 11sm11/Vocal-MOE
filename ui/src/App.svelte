@@ -58,6 +58,22 @@
         .catch(() => {});
   });
 
+  // Settings > App > Load at startup: the default model, once per time the window opens, and only
+  // when the engine has no model loaded or on its way.
+  let startupLoadChecked = false;
+  $effect(() => {
+    const info = server.info;
+    const prefsReady = desktopState.info !== null;
+    untrack(() => {
+      if (startupLoadChecked || !desktopState.present || !prefsReady || !server.connected || !info) return;
+      startupLoadChecked = true;
+      const model = desktopState.prefs.defaultModel ?? '';
+      if (!desktopState.prefs.loadDefaultModelOnStart || !model) return;
+      if (info.model !== null || info.state !== 'empty') return;
+      api.load(model).catch(() => {});
+    });
+  });
+
   // The address names the open conversation (`#/chat/<id>`); a bare `#/chat` is a new one.
   $effect(() => {
     const route = router.route;

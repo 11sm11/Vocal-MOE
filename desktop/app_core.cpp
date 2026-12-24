@@ -15,7 +15,9 @@ json prefs_to_json(const DesktopPrefs & p) {
                 {"port", p.port},
                 {"notifications", p.notifications},
                 {"uiScale", p.ui_scale},
-                {"serveOnNetwork", p.serve_on_network}};
+                {"serveOnNetwork", p.serve_on_network},
+                {"defaultModel", p.default_model},
+                {"loadDefaultModelOnStart", p.load_default_model_on_start}};
 }
 
 bool merge_prefs(DesktopPrefs & p, const json & patch, std::string & err) {
@@ -50,6 +52,18 @@ bool merge_prefs(DesktopPrefs & p, const json & patch, std::string & err) {
                 return false;
             }
             next.ui_scale = v.get<double>();
+        } else if (k == "defaultModel") {
+            if (!v.is_string() || v.get<std::string>().size() > 4096) {
+                err = "defaultModel must be a model path";
+                return false;
+            }
+            next.default_model = v.get<std::string>();
+        } else if (k == "loadDefaultModelOnStart") {
+            if (!v.is_boolean()) {
+                err = "loadDefaultModelOnStart must be true or false";
+                return false;
+            }
+            next.load_default_model_on_start = v.get<bool>();
         }
     }
     p = next;
@@ -250,7 +264,7 @@ std::string bridge_script() {
   var api = {};
   ['info', 'pickFolder', 'pickFile', 'notify', 'openExternal', 'setPrefs', 'restartServer', 'newNetworkKey', 'setChatPassword', 'applyUpdate',
    'toolsState', 'toolsSet', 'toolsAnswer', 'toolsImport', 'toolsEnable', 'toolsDelete',
-   'imageState', 'imageSet', 'imageGenerate', 'imageRead', 'imageChat', 'imageRemember', 'checkReleases'].forEach(function (n) {
+   'imageState', 'imageSet', 'imageGenerate', 'imageRead', 'imageChat', 'imageRemember', 'checkReleases', 'ttsVoices', 'ttsSpeak', 'ttsStop', 'ttsStatus'].forEach(function (n) {
     api[n] = function () { return window['__bmoe_' + n].apply(null, arguments); };
   });
   Object.defineProperty(window, 'bmoeDesktop', { value: Object.freeze(api) });

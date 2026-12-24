@@ -9,6 +9,9 @@ export interface DesktopPrefs {
   notifications?: boolean;
   uiScale?: number;
   serveOnNetwork?: boolean;
+  /** The model loaded when the app starts, when loadDefaultModelOnStart is on; "" for none. */
+  defaultModel?: string;
+  loadDefaultModelOnStart?: boolean;
 }
 
 /** While the app's server serves the network: where other devices reach it, and the key they send. */
@@ -52,9 +55,14 @@ export interface DesktopBridge {
   imageRead?(file: string): unknown;
   imageChat?(conversation: string): unknown;
   imageRemember?(prompt: string, conversation: string, after: string): unknown;
+  // The Windows app's speech (SAPI 5) for spoken replies; an older app, or another system, has none of these.
+  ttsVoices?(): unknown | Promise<unknown>;
+  ttsSpeak?(text: string, voiceURI: string, rate: number): unknown | Promise<unknown>;
+  ttsStop?(): unknown | Promise<unknown>;
+  ttsStatus?(): unknown | Promise<unknown>;
 }
 
-const CALLS: (keyof DesktopBridge)[] = ['info', 'pickFolder', 'pickFile', 'notify', 'openExternal', 'setPrefs', 'restartServer', 'newNetworkKey', 'setChatPassword', 'applyUpdate', 'toolsState', 'toolsSet', 'toolsAnswer', 'toolsImport', 'toolsEnable', 'toolsDelete', 'imageState', 'imageSet', 'imageGenerate', 'imageRead', 'imageChat', 'imageRemember'];
+const CALLS: (keyof DesktopBridge)[] = ['info', 'pickFolder', 'pickFile', 'notify', 'openExternal', 'setPrefs', 'restartServer', 'newNetworkKey', 'setChatPassword', 'applyUpdate', 'toolsState', 'toolsSet', 'toolsAnswer', 'toolsImport', 'toolsEnable', 'toolsDelete', 'imageState', 'imageSet', 'imageGenerate', 'imageRead', 'imageChat', 'imageRemember', 'ttsVoices', 'ttsSpeak', 'ttsStop', 'ttsStatus'];
 
 /** Whether the app has this call: an older one may not. */
 export const desktopHas = (name: keyof DesktopBridge, scope: unknown = globalThis): boolean =>
@@ -121,4 +129,10 @@ export const desktop = {
   toolsImport: (text: string, scope: unknown = globalThis) => call<{ ok: boolean; message: string }>('toolsImport', [text], scope),
   toolsEnable: (name: string, on: boolean, scope: unknown = globalThis) => call<ToolsState>('toolsEnable', [name, on], scope),
   toolsDelete: (name: string, scope: unknown = globalThis) => call<ToolsState>('toolsDelete', [name], scope),
+  /** Settings > Voice: Windows speech (SAPI 5); null outside the Windows app or in an older one. */
+  ttsVoices: (scope: unknown = globalThis) => call<unknown>('ttsVoices', [], scope),
+  ttsSpeak: (text: string, voiceURI: string, rate: number, scope: unknown = globalThis) =>
+    call<unknown>('ttsSpeak', [text, voiceURI, rate], scope),
+  ttsStop: (scope: unknown = globalThis) => call<unknown>('ttsStop', [], scope),
+  ttsStatus: (scope: unknown = globalThis) => call<unknown>('ttsStatus', [], scope),
 };

@@ -9,6 +9,7 @@
 #ifdef _WIN32
 #include "tools_server.h"
 #include "image_gen.h"
+#include "sapi_tts.h"
 #endif
 
 #include "platform.h"
@@ -236,6 +237,7 @@ public:
 #ifdef _WIN32
         tools_.reset(); // stops the tool server and takes its entry out of mcp.json
         stop_image_workers();
+        sapi::shutdown();
 #endif
         serial_.finish();
         sup_.stop();
@@ -514,6 +516,16 @@ private:
                     },
                     nullptr);
 #endif
+#ifdef _WIN32
+        // Settings > Voice: Windows speech (SAPI 5), on its own thread (sapi_tts.h). Each answer
+        // comes back from a worker thread, so the window never waits on speech.
+        for (const char * name : {"ttsVoices", "ttsSpeak", "ttsStop", "ttsStatus"})
+            w_.bind("__bmoe_" + std::string(name),
+                    [this, name = std::string(name)](const std::string & id, const std::string & req, void *) {
+                        tts_call(name, id, req);
+                    },
+                    nullptr);
+#endif
         bind("applyUpdate", [this](const json & a) {
             const std::string path = arg_string(a, 0);
             if (!is_update_file(path, updates_dir_))
@@ -591,6 +603,49 @@ private:
             out["after"] = e["after"];
         }
         return out;
+    }
+
+    // A call of the Windows speech bridge, answered from a worker thread.
+    void tts_call(const std::string & name, const std::string & id, const std::string & req) {
+        if (!same_origin(os::current_url(w_), origin())) {
+            w_.resolve(id, 1, js_string("bmoeDesktop." + name + " answers the app's own pages only"));
+            return;
+        }
+        json args;
+        try {
+            args = json::parse(req);
+        } catch (const std::exception &) {
+            args = json::array();
+        }
+        if (!args.is_array()) args = json::array();
+        std::lock_guard<std::mutex> lk(image_m_);
+        if (image_done_) {
+            w_.resolve(id, 1, js_string("the app is closing"));
+            return;
+        }
+        image_workers_.emplace_back([this, name, id, args] {
+            int status = 0;
+            std::string answer;
+            try {
+                json r;
+                if (name == "ttsVoices") {
+                    r = sapi::voices();
+                } else if (name == "ttsSpeak") {
+                    const double rate = args.size() > 2 && args[2].is_number() ? args[2].get<double>() : 1.0;
+                    r = sapi::speak(arg_string(args, 0), args.size() > 1 && args[1].is_string() ? args[1].get<std::string>() : "",
+                                    rate);
+                } else if (name == "ttsStop") {
+                    r = sapi::stop();
+                } else {
+                    r = sapi::status();
+                }
+                answer = r.dump();
+            } catch (const std::exception & e) {
+                status = 1;
+                answer = js_string(e.what());
+            }
+            w_.dispatch([this, id, status, answer] { w_.resolve(id, status, answer); });
+        });
     }
 
     // Settings > Check for updates, answered from a worker thread (it waits on the network).

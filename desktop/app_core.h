@@ -36,6 +36,8 @@ struct DesktopPrefs {
     double ui_scale = 1.0;
     // The server listens on every address, behind the network key, instead of this computer only.
     bool serve_on_network = false;
+    std::string default_model;            // the model to load when the app starts; empty: none
+    bool load_default_model_on_start = false;
 };
 
 json prefs_to_json(const DesktopPrefs & p);

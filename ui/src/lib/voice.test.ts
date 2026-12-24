@@ -8,6 +8,7 @@ import {
   isTtsSupported,
   speakText,
   stripMarkdownForSpeech,
+  nativeTtsVoices,
   type SpeechRecognitionLike,
   type VoiceHostWindow,
 } from './voice';
@@ -93,5 +94,30 @@ describe('documentFiles helpers', () => {
     expect(out).toContain('[Attached file: memo.txt]');
     expect(out).toContain('Quarterly summary');
     expect(out).toContain('Summarize this');
+  });
+});
+
+describe('Windows speech (SAPI 5) voices from the desktop app', () => {
+  it('lists the SAPI 5 voices the app reports, NeuVoice among them', () => {
+    const found = nativeTtsVoices({
+      available: true,
+      voices: [
+        { voiceURI: 'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices\\Tokens\\TTS_MS_EN-US_DAVID_11.0', name: 'Microsoft David Desktop', lang: 'en-US', isDefault: false },
+        { voiceURI: 'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Speech\\Voices\\Tokens\\NeuVoice', name: 'NeuVoice', lang: 'en-US', isDefault: true },
+      ],
+    });
+    expect(found.available).toBe(true);
+    expect(found.voices.map((v) => v.name)).toEqual(['Microsoft David Desktop', 'NeuVoice']);
+  });
+
+  it('falls back to window.speechSynthesis when the app has no Windows speech', () => {
+    expect(nativeTtsVoices(null)).toEqual({ available: false, voices: [] });
+    expect(nativeTtsVoices({ available: false, voices: [] })).toEqual({ available: false, voices: [] });
+    expect(nativeTtsVoices('nope')).toEqual({ available: false, voices: [] });
+  });
+
+  it('skips malformed entries and fills a missing name or language', () => {
+    const found = nativeTtsVoices({ available: true, voices: [null, { name: 'x' }, { voiceURI: 'id-1' }] });
+    expect(found.voices).toEqual([{ voiceURI: 'id-1', name: 'id-1', lang: 'en-US' }]);
   });
 });

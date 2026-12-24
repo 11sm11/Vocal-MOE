@@ -3,11 +3,27 @@
   import { desktopState } from '../../stores/desktop.svelte';
   import { t } from '../../lib/text';
   import Segmented from './Segmented.svelte';
+  import { onMount } from 'svelte';
+  import { library } from '../../stores/library.svelte';
+  import { isCompanion } from '../../lib/roles';
 
   const SCALES = [0.9, 1, 1.1, 1.25, 1.5];
   let port = $state(String(desktopState.prefs.port ?? ''));
   let portError = $state('');
   let portSaved = $state(false);
+
+  // The local models that can be loaded (not projectors or draft heads), by path.
+  let modelChoices = $derived(
+    (library.data?.local ?? [])
+      .filter((m) => m.complete && !isCompanion(m.role))
+      .map((m) => ({ path: m.path, label: m.name })),
+  );
+  let defaultModel = $derived(desktopState.prefs.defaultModel ?? '');
+  let defaultMissing = $derived(defaultModel !== '' && !modelChoices.some((m) => m.path === defaultModel));
+
+  onMount(() => {
+    void library.refresh();
+  });
 
   async function savePort() {
     const n = Number(port);
@@ -45,6 +61,36 @@
     <Segmented label={t('app.scale')} value={desktopState.prefs.uiScale ?? 1} options={SCALES.map((v) => ({ value: v, label: `${Math.round(v * 100)}%` }))} onchange={(v: number) => desktopState.setPrefs({ uiScale: v })} />
   </div>
   <div class="setting">
+    <label class="what" for="default-model">
+      <span class="label">{t('app.defaultModel')}</span>
+      <span class="muted small">{t('app.defaultModel.help')}</span>
+    </label>
+    <select id="default-model" value={defaultModel} onchange={(e) => desktopState.setPrefs({ defaultModel: e.currentTarget.value })}>
+      <option value="">{t('app.defaultModel.none')}</option>
+      {#if defaultMissing}
+        <option value={defaultModel}>{t('app.defaultModel.missing', { model: defaultModel })}</option>
+      {/if}
+      {#each modelChoices as m (m.path)}
+        <option value={m.path}>{m.label}</option>
+      {/each}
+    </select>
+  </div>
+  <div class="setting">
+    <label class="what" for="load-on-start">
+      <span class="label">{t('app.loadOnStart')}</span>
+      <span class="muted small">{t('app.loadOnStart.help')}</span>
+    </label>
+    <input
+      id="load-on-start"
+      type="checkbox"
+      class="switch"
+      role="switch"
+      disabled={defaultModel === ''}
+      checked={desktopState.prefs.loadDefaultModelOnStart === true}
+      onchange={(e) => desktopState.setPrefs({ loadDefaultModelOnStart: e.currentTarget.checked })}
+    />
+  </div>
+  <div class="setting">
     <label class="what" for="port">
       <span class="label">{t('app.port')}</span>
       <span class="muted small">{t('app.port.help')}</span>
@@ -67,6 +113,9 @@
 <style>
   .port {
     width: 7rem;
+  }
+  select {
+    max-width: 18rem;
   }
   .err {
     color: var(--err);

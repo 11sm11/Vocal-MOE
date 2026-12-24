@@ -31,7 +31,8 @@ elseif(WIN32)
     set(BMOE_DESKTOP_ICON "${CMAKE_SOURCE_DIR}/packaging/windows/bigmoeonedge.ico")
     configure_file(bmoe-desktop.rc.in ${CMAKE_CURRENT_BINARY_DIR}/bmoe-desktop.rc @ONLY)
     set(BMOE_DESKTOP_OS_SOURCES os_windows.cpp ${CMAKE_CURRENT_BINARY_DIR}/bmoe-desktop.rc)
-    set(BMOE_DESKTOP_OS_LIBS comctl32 shell32 ole32 user32)
+    # sapi: Windows speech (SAPI 5) for spoken replies (sapi_tts.cpp).
+    set(BMOE_DESKTOP_OS_LIBS comctl32 shell32 ole32 user32 sapi)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(PkgConfig QUIET)
     if(PkgConfig_FOUND)
@@ -160,7 +161,7 @@ if(BMOE_DESKTOP_TOOLS_SOURCES AND MSVC)
     # An imported library does not carry its build rule to what links it.
     set(BMOE_DESKTOP_QJS_DEP bmoe_quickjs_clang)
 endif()
-add_executable(bmoe-desktop WIN32 main.cpp supervisor.cpp ${BMOE_DESKTOP_OS_SOURCES} ${BMOE_DESKTOP_TOOLS_SOURCES})
+add_executable(bmoe-desktop WIN32 main.cpp supervisor.cpp sapi_tts.cpp ${BMOE_DESKTOP_OS_SOURCES} ${BMOE_DESKTOP_TOOLS_SOURCES})
 if(WIN32)
     # Local image generation (image_gen.h), run through stable-diffusion.cpp's sd-cli.
     target_sources(bmoe-desktop PRIVATE image_gen.cpp)

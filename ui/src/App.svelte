@@ -70,6 +70,9 @@
       const model = desktopState.prefs.defaultModel ?? '';
       if (!desktopState.prefs.loadDefaultModelOnStart || !model) return;
       if (info.model !== null || info.state !== 'empty') return;
+      // The engine stopped while this model was loading: loading it again at every start would
+      // only end the engine again, and the app restarts the server in a loop.
+      if (info.last_load?.outcome === 'ended_engine') return;
       api.load(model).catch(() => {});
     });
   });

@@ -768,8 +768,9 @@ bool tools_forward(const ToolsEndpoint & e, const char * method, const char * pa
 }
 
 void register_tools_routes(httplib::Server & svr, const AgentRouteDeps & d) {
-    const std::string mcp_path = d.mcp_config_path;
-    svr.Get("/api/tools/state", [mcp_path](const httplib::Request &, httplib::Response & res) {
+    // Read at request time: the routes are registered before wire_app fills d (server_run.cpp).
+    svr.Get("/api/tools/state", [&d](const httplib::Request &, httplib::Response & res) {
+        const std::string & mcp_path = d.mcp_config_path;
         ToolsEndpoint e;
         int status = 0;
         std::string answer;
@@ -785,8 +786,9 @@ void register_tools_routes(httplib::Server & svr, const AgentRouteDeps & d) {
         state["available"] = true;
         send_json(res, state);
     });
-    const auto forward = [mcp_path](const char * path) {
-        return [mcp_path, path](const httplib::Request & req, httplib::Response & res) {
+    const auto forward = [&d](const char * path) {
+        return [&d, path](const httplib::Request & req, httplib::Response & res) {
+            const std::string & mcp_path = d.mcp_config_path;
             ToolsEndpoint e;
             int status = 0;
             std::string answer;
@@ -823,11 +825,14 @@ std::string read_whole(const fs::path & p) {
 }
 
 void register_generated_image_routes(httplib::Server & svr, const AgentRouteDeps & d) {
-    const std::string dir = d.data_dir.empty() ? "" : (fs::u8path(d.data_dir) / "generated_images").u8string();
-    const std::string mcp_path = d.mcp_config_path;
-    AgentStore * const store = d.store;
+    // Read at request time: the routes are registered before wire_app fills d (server_run.cpp), so
+    // copies taken here were empty, and d.store null crashed the server on the first request.
+    const auto images_dir = [&d] {
+        return d.data_dir.empty() ? std::string() : (fs::u8path(d.data_dir) / "generated_images").u8string();
+    };
 
-    svr.Get(R"(/api/generated-images/file/([^/]+))", [dir](const httplib::Request & req, httplib::Response & res) {
+    svr.Get(R"(/api/generated-images/file/([^/]+))", [&d, images_dir](const httplib::Request & req, httplib::Response & res) {
+        const std::string dir = images_dir();
         const std::string name = req.matches[1].str();
         if (dir.empty() || !generated_image_name(name)) return send_error(res, 404, "no such image", "not_found");
         const fs::path p = fs::u8path(dir) / name;
@@ -840,7 +845,10 @@ void register_generated_image_routes(httplib::Server & svr, const AgentRouteDeps
     });
 
     // The /imagine images kept with a conversation: [{id, file, prompt, after}].
-    svr.Get(R"(/api/generated-images/chat/([^/]+))", [dir, store](const httplib::Request & req, httplib::Response & res) {
+    svr.Get(R"(/api/generated-images/chat/([^/]+))", [&d, images_dir](const httplib::Request & req, httplib::Response & res) {
+        const std::string dir = images_dir();
+        AgentStore * const store = d.store;
+        if (!store) return send_error(res, 503, "store unavailable", "unavailable");
         const std::string id = req.matches[1].str();
         json conv;
         if (!store->conversation(id, conv)) return send_error(res, 404, "no such conversation", "not_found");
@@ -854,7 +862,10 @@ void register_generated_image_routes(httplib::Server & svr, const AgentRouteDeps
     // /imagine from a client on the network: the app's tool server draws the image and keeps it with
     // the conversation, as the desktop window's /imagine does. Body {conversation, prompt, after}, and
     // for /edit optionally referenceFile (a saved image's bare name) or referenceImage (a data URL).
-    svr.Post("/api/generated-images/imagine", [mcp_path, store](const httplib::Request & req, httplib::Response & res) {
+    svr.Post("/api/generated-images/imagine", [&d](const httplib::Request & req, httplib::Response & res) {
+        const std::string & mcp_path = d.mcp_config_path;
+        AgentStore * const store = d.store;
+        if (!store) return send_error(res, 503, "store unavailable", "unavailable");
         json b = json::parse(req.body, nullptr, false);
         if (!b.is_object() || !b.contains("conversation") || !b["conversation"].is_string() ||
             !b.contains("prompt") || !b["prompt"].is_string())

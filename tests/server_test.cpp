@@ -25,6 +25,7 @@
 // Checks are explicit (not <cassert>): the Release build defines NDEBUG, which compiles assert out.
 
 #include "access.h"
+#include "agent_routes.h"
 #include "agent_protocol.h"
 #include "anthropic_messages.h"
 #include "client_watch.h"
@@ -66,6 +67,8 @@
 #include "bmoe/planner.h"
 #include "bmoe/probe.h"
 #include "gguf.h"
+
+#include <cpp-httplib/httplib.h>
 
 #include <algorithm>
 #include <atomic>
@@ -4722,6 +4725,79 @@ static void image_limit_tests() {
           "image limit: one byte past it is refused");
 }
 
+
+// The agent's Tools and generated-image routes, registered while their deps are still empty, as
+// server_run.cpp does since 0.59.0 (register_agent_routes runs before wire_app fills
+// app.agent_routes). Each handler must read d.store, d.data_dir and d.mcp_config_path when a request
+// comes, not copy them when it is registered: copied, the store was null and the first
+// GET /api/generated-images/chat/<id> ended the server.
+static void agent_routes_late_deps_tests() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "bmoe-agent-routes-late-deps";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir / "generated_images", ec);
+
+    bmoe::server::AgentRouteDeps d; // empty, as app.agent_routes is when the routes are registered
+    httplib::Server svr;
+    bmoe::server::register_agent_routes(svr, d);
+    const int port = svr.bind_to_any_port("127.0.0.1");
+    check(port > 0, "the test's server binds a port");
+    if (port <= 0) return;
+    std::thread listener([&] { svr.listen_after_bind(); });
+    svr.wait_until_ready();
+
+    // A tool server that answers /manage/state, named by mcp.json as the Windows app names its own.
+    httplib::Server tools;
+    tools.Get("/manage/state", [](const httplib::Request &, httplib::Response & res) {
+        res.set_content(R"({"tools": 2})", "application/json");
+    });
+    const int tools_port = tools.bind_to_any_port("127.0.0.1");
+    std::thread tools_listener([&] { tools.listen_after_bind(); });
+    tools.wait_until_ready();
+
+    // wire_app's part, after registration.
+    bmoe::server::agent::AgentStore store(dir.u8string());
+    store.load();
+    const std::string id = store.create_conversation(json{{"title", "late deps"}}).value("id", "");
+    {
+        std::ofstream f(dir / "generated_images" / "chats.json", std::ios::binary);
+        f << json{{id, json::array({{{"id", "i1"}, {"file", "a.png"}, {"prompt", "a cat"}, {"after", ""}}})}}.dump();
+    }
+    {
+        std::ofstream f(dir / "mcp.json", std::ios::binary);
+        f << json{{"mcpServers", {{"phone", {{"url", "http://127.0.0.1:" + std::to_string(tools_port) + "/mcp"}}}}}}.dump();
+    }
+    d.store = &store;
+    d.data_dir = dir.u8string();
+    d.mcp_config_path = (dir / "mcp.json").u8string();
+
+    httplib::Client cli("127.0.0.1", port);
+    cli.set_read_timeout(10, 0);
+    {
+        const auto res = cli.Get("/api/generated-images/chat/" + id);
+        json body = res ? json::parse(res->body, nullptr, false) : json();
+        check(res && res->status == 200 && body.is_array() && body.size() == 1 && body[0].value("file", "") == "a.png",
+              "GET /api/generated-images/chat/<id> finds the store and folder set after registration");
+    }
+    {
+        const auto res = cli.Get("/api/generated-images/chat/no-such-conversation");
+        check(res && res->status == 404, "GET /api/generated-images/chat/<unknown> is 404, not a crash");
+    }
+    {
+        const auto res = cli.Get("/api/tools/state");
+        json body = res ? json::parse(res->body, nullptr, false) : json();
+        check(res && res->status == 200 && body.value("available", false) && body.value("tools", 0) == 2,
+              "GET /api/tools/state reads the mcp.json set after registration");
+    }
+
+    svr.stop();
+    listener.join();
+    tools.stop();
+    tools_listener.join();
+    fs::remove_all(dir, ec);
+}
+
 int main() {
     thermal_tests();
     service_tests();
@@ -4759,6 +4835,7 @@ int main() {
     client_watch_tests();
     url_entry_tests();
     model_delete_tests();
+    agent_routes_late_deps_tests();
     hf_cache_tests();
 #if !defined(_WIN32)
     hf_hub_dir_tests();

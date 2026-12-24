@@ -249,7 +249,8 @@ std::string bridge_script() {
   if (window.bmoeDesktop) return;
   var api = {};
   ['info', 'pickFolder', 'pickFile', 'notify', 'openExternal', 'setPrefs', 'restartServer', 'newNetworkKey', 'setChatPassword', 'applyUpdate',
-   'toolsState', 'toolsSet', 'toolsAnswer', 'toolsImport', 'toolsEnable', 'toolsDelete'].forEach(function (n) {
+   'toolsState', 'toolsSet', 'toolsAnswer', 'toolsImport', 'toolsEnable', 'toolsDelete',
+   'imageState', 'imageSet', 'imageGenerate', 'imageRead', 'imageChat', 'imageRemember', 'checkReleases'].forEach(function (n) {
     api[n] = function () { return window['__bmoe_' + n].apply(null, arguments); };
   });
   Object.defineProperty(window, 'bmoeDesktop', { value: Object.freeze(api) });

@@ -2,6 +2,7 @@
   // Settings (docs/screens.md, "Settings"): the UI's own (appearance, the desktop app), the saved
   // providers, graphics backends, every engine tunable a form offers, and Metrics. A link to one parameter (`#/settings/<key>`) opens the engine section on it.
   import AppSettings from '../components/settings/AppSettings.svelte';
+  import UpdateCheck from '../components/settings/UpdateCheck.svelte';
   import Appearance from '../components/settings/Appearance.svelte';
   import Documents from '../components/settings/Documents.svelte';
   import VoiceSettings from '../components/settings/VoiceSettings.svelte';
@@ -11,6 +12,7 @@
   import Network from '../components/settings/Network.svelte';
   import Providers from '../components/settings/Providers.svelte';
   import ToolsSettings from '../components/settings/ToolsSettings.svelte';
+  import ImageGenSettings from '../components/settings/ImageGenSettings.svelte';
   import { desktopState } from '../stores/desktop.svelte';
   import { t } from '../lib/text';
   import { router } from '../stores/router.svelte';
@@ -57,8 +59,10 @@
         {#if desktopState.present}<Network />{/if}
         <Appearance />
         {#if desktopState.present}<AppSettings />{/if}
+        {#if desktopState.present}<UpdateCheck />{/if}
         <Documents />
         <ToolsSettings />
+        <ImageGenSettings />
         <VoiceSettings />
       {:else if section === 'providers'}
         <Providers />

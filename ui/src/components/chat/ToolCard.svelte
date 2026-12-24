@@ -35,6 +35,8 @@
   import { agent } from '../../stores/agent.svelte';
   import { preview } from '../../stores/preview.svelte';
   import { t } from '../../lib/text';
+  import GeneratedImage from './GeneratedImage.svelte';
+  import { imageGen, imageGenAvailable, toolImages, withoutToolImages } from '../../lib/imageGen';
 
   let { item, conversation }: { item: ToolItem; conversation: string } = $props();
   let waiting = $derived(item.state === 'waiting');
@@ -54,6 +56,18 @@
   // While the model writes the call: the newest lines of what it is writing (a page, a command),
   // so a long call is watched as it grows rather than as a size.
   let live = $derived(item.state === 'composing' && item.draft ? tailLines(draftText(item.draft)) : '');
+  // Images the generate_image tool saved (Windows app): shown under the call, read from the app.
+  let made = $derived(imageGenAvailable() && item.state === 'done' ? toolImages(item.result) : []);
+  let madeSrc = $state<Record<string, string>>({});
+  $effect(() => {
+    for (const f of made) {
+      if (madeSrc[f]) continue;
+      imageGen.read(f).then((src) => {
+        if (src) madeSrc = { ...madeSrc, [f]: src };
+      }, () => {});
+    }
+  });
+  let resultText = $derived(item.result && made.length ? withoutToolImages(item.result) : item.result);
 </script>
 
 <div class="tool" class:waiting role="group" aria-label={item.title}>
@@ -100,9 +114,12 @@
     <div class="body">
       {#if detail}<pre class="cmd">{detail}</pre>{:else if item.args && Object.keys(item.args).length}<pre class="cmd">{JSON.stringify(item.args, null, 2)}</pre>{/if}
       {#if item.diff}<DiffView diff={item.diff} />{/if}
-      {#if item.result}<pre class="result">{item.result}</pre>{/if}
+      {#if resultText}<pre class="result">{resultText}</pre>{/if}
     </div>
   {/if}
+  {#each made as f (f)}
+    <GeneratedImage prompt={typeof item.args?.prompt === 'string' ? item.args.prompt : ''} src={madeSrc[f]} file={f} />
+  {/each}
 </div>
 
 <style>

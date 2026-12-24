@@ -7,6 +7,9 @@
   import Icon from '../components/Icon.svelte';
   import Composer from '../components/chat/Composer.svelte';
   import MessageItem from '../components/chat/MessageItem.svelte';
+  import GeneratedImage from '../components/chat/GeneratedImage.svelte';
+  import { imageGenAvailable } from '../lib/imageGen';
+  import { imageChat, withImages } from '../stores/imageChat.svelte';
   import RunGroup from '../components/chat/RunGroup.svelte';
   import SystemPrompt from '../components/chat/SystemPrompt.svelte';
   import Waiting from '../components/chat/Waiting.svelte';
@@ -25,6 +28,14 @@
   let log: HTMLElement | undefined = $state();
   let showSystem = $state(false);
   let view = $derived(blocks(agent.items));
+  // The /imagine images kept with this conversation, each after the item it follows.
+  let rows = $derived(
+    imageGenAvailable() ? withImages(view, imageChat.conversation === agent.currentId ? imageChat.images : []) : view.map((block) => ({ kind: 'block' as const, block })),
+  );
+  $effect(() => {
+    const id = agent.currentId;
+    if (imageGenAvailable() && imageChat.conversation !== id) void imageChat.load(id);
+  });
   let lastAssistant = $derived.by(() => {
     for (let i = agent.items.length - 1; i >= 0; i--) if (agent.items[i].kind === 'assistant') return agent.items[i].id;
     return '';
@@ -136,13 +147,18 @@
         </div>
       {/if}
 
-      {#each view as b (b.kind === 'run' ? `run:${b.id}` : b.item.id)}
-        {#if b.kind === 'run'}
-          <RunGroup items={b.items} conversation={agent.currentId} />
-        {:else if b.item.kind === 'user' || b.item.kind === 'assistant' || b.item.kind === 'notice'}
-          <MessageItem item={b.item} last={b.item.id === lastAssistant} />
+      {#each rows as r (r.kind === 'image' ? `image:${r.image.id}` : r.block.kind === 'run' ? `run:${r.block.id}` : r.block.item.id)}
+        {#if r.kind === 'image'}
+          <GeneratedImage prompt={r.image.prompt} src={r.image.src} file={r.image.file} />
+        {:else if r.block.kind === 'run'}
+          <RunGroup items={r.block.items} conversation={agent.currentId} />
+        {:else if r.block.item.kind === 'user' || r.block.item.kind === 'assistant' || r.block.item.kind === 'notice'}
+          <MessageItem item={r.block.item} last={r.block.item.id === lastAssistant} />
         {/if}
       {/each}
+
+      {#if imageChat.working}<p class="muted small imagine-status" role="status">{t('imagegen.working')}</p>{/if}
+      {#if imageChat.error}<p class="imagine-status error" role="alert">{t('imagegen.failed', { message: imageChat.error })}</p>{/if}
 
       {#if waiting}<Waiting />{/if}
 

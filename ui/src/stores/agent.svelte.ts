@@ -278,6 +278,11 @@ class AgentStore {
   }
 
   /** The open conversation's id, creating it from the draft on the first message. */
+  /** The open conversation's id, creating it from the draft when there is none yet (/imagine). */
+  async ensureConversation(firstMessage = ''): Promise<string> {
+    return this.ensure(firstMessage);
+  }
+
   private async ensure(firstMessage = ''): Promise<string> {
     if (this.currentId) return this.currentId;
     const d = this.draft;

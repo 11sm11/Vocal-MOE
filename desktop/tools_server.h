@@ -4,6 +4,8 @@
 // as trusted (its tools only read: no approval card) and unprefixed, exactly as the phone does.
 #pragma once
 
+#include "image_gen.h"
+
 #include <nlohmann/json.hpp>
 
 #include <functional>
@@ -20,7 +22,8 @@ public:
     // Told (from a tool thread) when the model asks to add a tool, or a waiting ask ends.
     using Notify = std::function<void()>;
 
-    ToolServer(std::string data_dir, Notify notify);
+    // image_gen, when given, adds the generate_image tool while image generation is switched on.
+    ToolServer(std::string data_dir, Notify notify, images::ImageGen * image_gen = nullptr);
     ~ToolServer();
     ToolServer(const ToolServer &) = delete;
     ToolServer & operator=(const ToolServer &) = delete;

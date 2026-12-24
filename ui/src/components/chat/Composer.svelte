@@ -25,6 +25,8 @@
   import { href } from '../../lib/route';
   import { TOUCH_OR_NARROW } from '../../lib/media';
   import { decisions } from '../../stores/decisions.svelte';
+  import { imageGenAvailable, imaginePrompt } from '../../lib/imageGen';
+  import { imageChat } from '../../stores/imageChat.svelte';
 
   let text = $state('');
   let options = $state('');
@@ -155,6 +157,14 @@
   async function send() {
     if (!canSend) return;
     const msg = text;
+    // /imagine <description>: drawn on this computer, without asking the model.
+    const imagine = imageGenAvailable() ? imaginePrompt(msg) : null;
+    if (imagine !== null && !choose) {
+      text = '';
+      if (!(await imageChat.imagine(imagine))) text = msg;
+      area?.focus();
+      return;
+    }
     if (choose) {
       text = '';
       await decisions.decide(msg.trim(), options);

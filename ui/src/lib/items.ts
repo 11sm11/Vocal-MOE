@@ -117,6 +117,12 @@ export function blocks(items: readonly Item[]): Block[] {
     run = [];
   };
   for (const it of items) {
+    // A generated image is shown under its call, so the call stands alone, never folded into a run.
+    if (it.kind === 'tool' && it.tool === 'generate_image') {
+      flush();
+      out.push({ kind: 'run', id: it.id, items: [it] });
+      continue;
+    }
     if (it.kind === 'tool') {
       run.push(it);
       continue;

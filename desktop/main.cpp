@@ -8,12 +8,19 @@
 #include "supervisor.h"
 #ifdef _WIN32
 #include "tools_server.h"
+#include "image_gen.h"
 #endif
 
 #include "platform.h"
 #include "server.h"
 
 #include "bmoe/version.h"
+
+#ifdef _WIN32
+// See server/curl_fetch.cpp: the subprocess header's chdir support is off.
+#define SUBPROCESS_HAVE_CWD 0
+#include "sheredom/subprocess.h"
+#endif
 
 #include "webview/webview.h"
 
@@ -23,6 +30,8 @@
 #include <cstdio>
 #include <deque>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -113,6 +122,68 @@ struct Options {
     std::vector<std::string> server_args; // after --
 };
 
+#ifdef _WIN32
+// Settings > Check for updates: the page cannot reach GitHub itself (its Content-Security-Policy
+// allows connections to its own server only), so the app asks Windows' curl.exe for the newest
+// releases of 11sm11/Vocal-MOE and hands the page the list. Throws with the reason when it fails.
+json github_releases() {
+    std::error_code ec;
+    const fs::path out = fs::temp_directory_path(ec) /
+                         ("vocalmoe-releases-" +
+                          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
+    const std::string out_s = out.u8string();
+    const std::vector<std::string> args = {"curl.exe", "-sS", "-L", "--max-time", "20", "--connect-timeout", "10",
+                                          "--proto", "=https", "--proto-redir", "=https",
+                                          "-A", "VocalMOE-desktop",
+                                          "-H", "Accept: application/vnd.github+json",
+                                          "-o", out_s, "-w", "%{http_code}", "--",
+                                          "https://api.github.com/repos/11sm11/Vocal-MOE/releases?per_page=10"};
+    std::vector<const char *> cmd;
+    for (const auto & a : args) cmd.push_back(a.c_str());
+    cmd.push_back(nullptr);
+    subprocess_s proc;
+    const int opts = subprocess_option_combined_stdout_stderr | subprocess_option_inherit_environment |
+                     subprocess_option_no_window;
+    if (subprocess_create(cmd.data(), opts, &proc) != 0) throw std::runtime_error("curl.exe could not be started");
+    std::string status;
+    char buf[1024];
+    unsigned got;
+    while ((got = subprocess_read_stdout(&proc, buf, sizeof buf)) > 0) status.append(buf, got);
+    int rc = 0;
+    subprocess_join(&proc, &rc);
+    subprocess_destroy(&proc);
+    std::string body;
+    {
+        std::ifstream in(out, std::ios::binary);
+        std::ostringstream ss;
+        ss << in.rdbuf();
+        body = ss.str();
+    }
+    fs::remove(out, ec);
+    while (!status.empty() && std::isspace(static_cast<unsigned char>(status.back()))) status.pop_back();
+    if (rc != 0) throw std::runtime_error(status.empty() ? "curl.exe exited with " + std::to_string(rc) : status);
+    const int code = std::atoi(status.c_str());
+    json list = json::parse(body, nullptr, false);
+    if (code == 403 || code == 429) throw std::runtime_error("GitHub is limiting requests right now; try again later");
+    if (code != 200) throw std::runtime_error("GitHub answered with status " + std::to_string(code));
+    if (list.is_discarded() || !list.is_array()) throw std::runtime_error("GitHub sent an answer that could not be read");
+    // Only what the page compares: each release's tag, page, and the names of its files.
+    json slim = json::array();
+    for (const auto & r : list) {
+        if (!r.is_object()) continue;
+        json assets = json::array();
+        if (r.contains("assets") && r["assets"].is_array())
+            for (const auto & a : r["assets"])
+                if (a.is_object() && a.contains("name") && a["name"].is_string()) assets.push_back(a["name"]);
+        slim.push_back(json{{"tag_name", r.value("tag_name", std::string())},
+                            {"html_url", r.value("html_url", std::string())},
+                            {"draft", r.value("draft", false)},
+                            {"assets", assets}});
+    }
+    return slim;
+}
+#endif
+
 class DesktopApp {
 public:
     DesktopApp(webview::webview & w, Options opt)
@@ -164,6 +235,7 @@ public:
         sup_.stop();
 #ifdef _WIN32
         tools_.reset(); // stops the tool server and takes its entry out of mcp.json
+        stop_image_workers();
 #endif
         serial_.finish();
         sup_.stop();
@@ -196,9 +268,10 @@ private:
         // The app's own tools (the Android app's), listening and named in mcp.json before the
         // engine starts and reads it. Started once; a restart of the engine keeps them.
         if (!tools_) {
+            images_ = std::make_unique<images::ImageGen>(data_dir_);
             tools_ = std::make_unique<tools::ToolServer>(data_dir_, [this] {
                 w_.dispatch([this] { w_.eval("window.dispatchEvent(new Event('bmoe-tools-changed'))"); });
-            });
+            }, images_.get());
             tools_->start();
         }
 #endif
@@ -424,6 +497,22 @@ private:
             return tools_->set_enabled(arg_string(a, 0), a[1].get<bool>());
         });
         bind("toolsDelete", [this](const json & a) { return tools_ ? tools_->remove(arg_string(a, 0)) : json(); });
+        // Settings > Image generation, and the chat's /imagine command.
+        bind("imageState", [this](const json &) { return images_ ? images_->state() : json(); });
+        bind("imageSet", [this](const json & a) {
+            if (!images_) return json();
+            if (a.empty() || !a[0].is_object()) throw std::runtime_error("expected an object of image generation settings");
+            return images_->set(a[0]);
+        });
+        // Answered when sd-cli has finished, which takes a while: it runs off the window's thread.
+        w_.bind("__bmoe_checkReleases",
+                [this](const std::string & id, const std::string &, void *) { releases_call(id); }, nullptr);
+        for (const char * name : {"imageGenerate", "imageRead", "imageChat", "imageRemember"})
+            w_.bind("__bmoe_" + std::string(name),
+                    [this, name = std::string(name)](const std::string & id, const std::string & req, void *) {
+                        image_call(name, id, req);
+                    },
+                    nullptr);
 #endif
         bind("applyUpdate", [this](const json & a) {
             const std::string path = arg_string(a, 0);
@@ -435,6 +524,99 @@ private:
             return json(true);
         });
     }
+
+#ifdef _WIN32
+    // A call of the image generation bridge, answered later from a worker thread.
+    void image_call(const std::string & name, const std::string & id, const std::string & req) {
+        if (!same_origin(os::current_url(w_), origin())) {
+            w_.resolve(id, 1, js_string("bmoeDesktop." + name + " answers the app's own pages only"));
+            return;
+        }
+        json args;
+        try {
+            args = json::parse(req);
+        } catch (const std::exception &) {
+            args = json::array();
+        }
+        if (!args.is_array()) args = json::array();
+        {
+            std::lock_guard<std::mutex> lk(image_m_);
+            if (image_done_) {
+                w_.resolve(id, 1, js_string("the app is closing"));
+                return;
+            }
+            image_workers_.emplace_back([this, name, id, args] {
+                int status = 0;
+                std::string answer;
+                try {
+                    answer = image_answer(name, args).dump();
+                } catch (const std::exception & e) {
+                    status = 1;
+                    answer = js_string(e.what());
+                }
+                w_.dispatch([this, id, status, answer] { w_.resolve(id, status, answer); });
+            });
+        }
+    }
+
+    json image_answer(const std::string & name, const json & a) {
+        if (!images_) return nullptr;
+        if (name == "imageRead") return images_->read(arg_string(a, 0));
+        if (name == "imageChat") return images_->chat_images(arg_string(a, 0));
+        const std::string prompt = arg_string(a, 0);
+        images::Result r;
+        if (name == "imageGenerate") {
+            r = images_->generate(prompt, a.size() > 1 && a[1].is_number_integer() ? a[1].get<long long>() : -1);
+        } else {
+            // imageRemember(prompt, conversation, after): generate, and keep it with the conversation.
+            r = images_->generate(prompt);
+        }
+        if (!r.ok) return json{{"ok", false}, {"message", r.message}};
+        json out{{"ok", true}, {"file", r.file}, {"seconds", r.seconds}, {"image", images_->read(r.file)}};
+        if (name == "imageRemember") {
+            const json e = images_->add_chat_image(arg_string(a, 1), r.file, prompt,
+                                                  a.size() > 2 && a[2].is_string() ? a[2].get<std::string>() : "");
+            out["id"] = e["id"];
+            out["after"] = e["after"];
+        }
+        return out;
+    }
+
+    // Settings > Check for updates, answered from a worker thread (it waits on the network).
+    void releases_call(const std::string & id) {
+        if (!same_origin(os::current_url(w_), origin())) {
+            w_.resolve(id, 1, js_string("bmoeDesktop.checkReleases answers the app's own pages only"));
+            return;
+        }
+        std::lock_guard<std::mutex> lk(image_m_);
+        if (image_done_) {
+            w_.resolve(id, 1, js_string("the app is closing"));
+            return;
+        }
+        image_workers_.emplace_back([this, id] {
+            int status = 0;
+            std::string answer;
+            try {
+                answer = github_releases().dump();
+            } catch (const std::exception & e) {
+                status = 1;
+                answer = js_string(e.what());
+            }
+            w_.dispatch([this, id, status, answer] { w_.resolve(id, status, answer); });
+        });
+    }
+
+    void stop_image_workers() {
+        std::vector<std::thread> workers;
+        {
+            std::lock_guard<std::mutex> lk(image_m_);
+            image_done_ = true;
+            workers.swap(image_workers_);
+        }
+        for (auto & t : workers)
+            if (t.joinable()) t.join();
+    }
+#endif
 
     webview::webview & w_;
     Options opt_;
@@ -448,6 +630,10 @@ private:
     std::deque<std::chrono::steady_clock::time_point> restarts_; // the serial thread's
 #ifdef _WIN32
     std::unique_ptr<tools::ToolServer> tools_; // Windows: the app's tools (tools_server.h)
+    std::unique_ptr<images::ImageGen> images_; // Windows: local image generation (image_gen.h)
+    std::mutex image_m_;
+    std::vector<std::thread> image_workers_;
+    bool image_done_ = false;
 #endif
     ServerSupervisor sup_;
     Serial serial_; // last: its thread is the first thing stopped

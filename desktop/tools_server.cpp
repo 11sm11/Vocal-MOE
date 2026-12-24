@@ -1956,6 +1956,7 @@ struct ToolServer::Impl {
     std::string key;
     std::atomic<long long> next_ask{0};
     std::shared_ptr<Ask> ask;
+    images::ImageGen * image_gen = nullptr;
 
     fs::path prefs_path() const { return fs::u8path(data_dir) / "vocalmoe_tools.json"; }
     fs::path tools_dir() const { return fs::u8path(data_dir) / "vocalmoe_tools"; }
@@ -1995,12 +1996,19 @@ struct ToolServer::Impl {
     json list() {
         json out = json::array();
         std::lock_guard<std::mutex> lk(m);
-        if (!prefs.master) return out;
         auto prop = [](const char * type, const char * d) { return json{{"type", type}, {"description", d}}; };
         auto tool = [](const char * name, const char * d, json props, std::vector<std::string> req) {
             return json{{"name", name}, {"description", d},
                         {"inputSchema", {{"type", "object"}, {"properties", props}, {"required", req}}}};
         };
+        // Local image generation has its own switch (Settings > Image generation).
+        if (image_gen && image_gen->enabled())
+            out.push_back(tool("generate_image",
+                               "Generate an image from a text description with the local image model on this computer. "
+                               "The image is shown to the person in the chat and saved on this computer; you cannot see it. "
+                               "Describe the image in detail in English.",
+                               {{"prompt", prop("string", "What the image should show")}}, {"prompt"}));
+        if (!prefs.master) return out;
         if (prefs.web) {
             out.push_back(tool("web_search",
                                "Search the web. Returns the top results, each with title, URL and snippet. Read one in full with web_fetch.",
@@ -2184,6 +2192,15 @@ struct ToolServer::Impl {
                 sc.tavily_key = prefs.tavily_key;
                 sc.searx_url = prefs.searx_url;
             }
+            if (name == "generate_image" && image_gen) {
+                const images::Result g = image_gen->generate(str_arg(args, "prompt"));
+                if (!g.ok) return {false, "Error: " + g.message};
+                char secs[32];
+                std::snprintf(secs, sizeof secs, "%.0f", g.seconds);
+                return {true, "Generated the image in " + std::string(secs) + " s and saved it as " +
+                                  (fs::u8path(image_gen->output_dir()) / g.file).u8string() +
+                                  ". It is shown to the person in the chat. [[vocalmoe-image:" + g.file + "]]"};
+            }
             if (name == "web_search") return web_search(str_arg(args, "query"), int_arg(args, "max_results", 6), sc);
             if (name == "web_fetch") return web_fetch(str_arg(args, "url"), int_arg(args, "max_chars", 6000));
             if (name == "device_info") return device_info();
@@ -2273,8 +2290,9 @@ struct ToolServer::Impl {
     }
 };
 
-ToolServer::ToolServer(std::string data_dir, Notify notify) : impl_(std::make_unique<Impl>()) {
+ToolServer::ToolServer(std::string data_dir, Notify notify, images::ImageGen * image_gen) : impl_(std::make_unique<Impl>()) {
     impl_->data_dir = std::move(data_dir);
+    impl_->image_gen = image_gen;
     impl_->notify = std::move(notify);
     impl_->load_prefs();
 }

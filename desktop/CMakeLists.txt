@@ -161,6 +161,10 @@ if(BMOE_DESKTOP_TOOLS_SOURCES AND MSVC)
     set(BMOE_DESKTOP_QJS_DEP bmoe_quickjs_clang)
 endif()
 add_executable(bmoe-desktop WIN32 main.cpp supervisor.cpp ${BMOE_DESKTOP_OS_SOURCES} ${BMOE_DESKTOP_TOOLS_SOURCES})
+if(WIN32)
+    # Local image generation (image_gen.h), run through stable-diffusion.cpp's sd-cli.
+    target_sources(bmoe-desktop PRIVATE image_gen.cpp)
+endif()
 bmoe_utf8_process(bmoe-desktop)
 target_link_libraries(bmoe-desktop PRIVATE bmoe_desktop_core bmoe_server_platform cpp-httplib webview::core
                                            ${BMOE_DESKTOP_OS_LIBS})

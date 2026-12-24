@@ -45,9 +45,16 @@ export interface DesktopBridge {
   toolsImport(text: string): { ok: boolean; message: string } | Promise<{ ok: boolean; message: string }>;
   toolsEnable(name: string, on: boolean): ToolsState | Promise<ToolsState>;
   toolsDelete(name: string): ToolsState | Promise<ToolsState>;
+  // The Windows app's local image generation (lib/imageGen); an older app, or another system, has none of these.
+  imageState?(): unknown;
+  imageSet?(patch: unknown): unknown;
+  imageGenerate?(prompt: string, seed?: number): unknown;
+  imageRead?(file: string): unknown;
+  imageChat?(conversation: string): unknown;
+  imageRemember?(prompt: string, conversation: string, after: string): unknown;
 }
 
-const CALLS: (keyof DesktopBridge)[] = ['info', 'pickFolder', 'pickFile', 'notify', 'openExternal', 'setPrefs', 'restartServer', 'newNetworkKey', 'setChatPassword', 'applyUpdate', 'toolsState', 'toolsSet', 'toolsAnswer', 'toolsImport', 'toolsEnable', 'toolsDelete'];
+const CALLS: (keyof DesktopBridge)[] = ['info', 'pickFolder', 'pickFile', 'notify', 'openExternal', 'setPrefs', 'restartServer', 'newNetworkKey', 'setChatPassword', 'applyUpdate', 'toolsState', 'toolsSet', 'toolsAnswer', 'toolsImport', 'toolsEnable', 'toolsDelete', 'imageState', 'imageSet', 'imageGenerate', 'imageRead', 'imageChat', 'imageRemember'];
 
 /** Whether the app has this call: an older one may not. */
 export const desktopHas = (name: keyof DesktopBridge, scope: unknown = globalThis): boolean =>

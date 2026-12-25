@@ -1,4 +1,5 @@
 #include "agent.h"
+#include "context_salience.h"
 
 #include "text_util.h"
 
@@ -548,7 +549,8 @@ ChatRequest Agent::build_request(const json & conv, const std::string & system, 
     for (const json & it : items) {
         const std::string kind = it.value("kind", "");
         if (kind == "user") {
-            ChatMessage m{"user", it.value("text", "")};
+            // Large pastes / attached files: drop sustained high-entropy noise (see context_salience.h).
+            ChatMessage m{"user", compact_context(it.value("text", "")).text};
             // The images the person attached, placed after the text; one the store holds that no
             // longer decodes is skipped rather than failing the whole conversation. A provider
             // route is sent none, and no marker for them: it carries text only.

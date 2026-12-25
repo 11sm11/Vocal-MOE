@@ -2,6 +2,7 @@
 // ("searching your documents" / "found N relevant sections") matching Vocal MOE Android.
 
 import type { RagSourceType } from './ragChunker';
+import { splitAnchorContext } from './ragSalience';
 
 export interface RetrievedChunk {
   id: string;
@@ -54,9 +55,29 @@ export function formatFoundStatus(chunks: readonly RetrievedChunk[]): string {
   return `found ${label} (${uniq.join(', ')})`;
 }
 
+/**
+ * Drops anchor-context entries ("Context: ..." lines attached by the chunker) that repeat an
+ * earlier retrieved chunk's context or already appear verbatim in a retrieved chunk body, so
+ * the prompt does not spend tokens on the same heading or definition twice.
+ */
+function dedupeAnchorContext(chunks: readonly RetrievedChunk[]): RetrievedChunk[] {
+  const bodies = chunks.map((c) => splitAnchorContext(c.text).body);
+  const seen = new Set<string>();
+  return chunks.map((c, i) => {
+    const { context, body } = splitAnchorContext(c.text);
+    if (context.length === 0) return c;
+    const kept = context.filter((a) => {
+      if (seen.has(a)) return false;
+      seen.add(a);
+      return !bodies.some((b, j) => j !== i && b.includes(a));
+    });
+    return { ...c, text: kept.length ? `Context: ${kept.join(' | ')}\n${body}` : body };
+  });
+}
+
 export function spliceRagPrompt(userPrompt: string, chunks: readonly RetrievedChunk[]): string {
   if (chunks.length === 0) return userPrompt;
-  const contextLines = chunks.map((c, idx) => `[${idx + 1}] ${formatCitation(c)}\n${c.text}`);
+  const contextLines = dedupeAnchorContext(chunks).map((c, idx) => `[${idx + 1}] ${formatCitation(c)}\n${c.text}`);
   return [
     'Use the following retrieved document excerpts to answer the question. Cite sources using [1], [2], etc.',
     '',

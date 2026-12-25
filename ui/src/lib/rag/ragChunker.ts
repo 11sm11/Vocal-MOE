@@ -1,8 +1,11 @@
 // Overlapping document chunking for Vocal MOE on-device RAG.
 // Preserves source file name, source type (PDF | TEXT), 1-based PDF page number,
 // 1-based plain-text startLine/endLine, and deep-link citation anchor (#page=N or #Lstart-end).
+// Applies the Stage 1 noise gate (drops high-entropy junk chunks) and, for plain text,
+// attaches structural anchor context to plain-text and PDF chunks (see ragSalience.ts).
 
 import { classifyDocumentFile, type ExtractedPdfPage } from '../documentFiles';
+import { refinePdfChunks, refineTextChunks } from './ragSalience';
 
 export type RagSourceType = 'PDF' | 'TEXT';
 
@@ -81,7 +84,7 @@ export function chunkPlainText(
     if (rawEnd >= normalized.length) break;
     start += step;
   }
-  return out;
+  return refineTextChunks(normalized, out);
 }
 
 /** Splits PDF pages (1-based) into overlapping windows with page number citation metadata. */
@@ -118,5 +121,5 @@ export function chunkPdfPages(
       start += step;
     }
   }
-  return out;
+  return refinePdfChunks(pages, out);
 }

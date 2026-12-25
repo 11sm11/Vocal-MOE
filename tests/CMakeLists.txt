@@ -210,6 +210,11 @@ if(TARGET bmoe_server)
     target_compile_definitions(bmoe_agent_test PRIVATE BMOE_CATALOG_DIR="${CMAKE_SOURCE_DIR}/catalog")
     add_test(NAME agent COMMAND bmoe_agent_test)
 
+    # The Stage 1 noise gate + anchor compactor for large context (server/context_salience.h).
+    add_executable(bmoe_context_salience_test context_salience_test.cpp)
+    target_link_libraries(bmoe_context_salience_test PRIVATE bmoe_server)
+    add_test(NAME context_salience COMMAND bmoe_context_salience_test)
+
     # The server end to end over HTTP with the engine and the planner scripted (server.h, Embedding):
     # a planned load opened once on the plan as made, and its other side opened when its side does not.
     add_executable(bmoe_server_app_test server_app_test.cpp)

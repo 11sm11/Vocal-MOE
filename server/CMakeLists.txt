@@ -108,6 +108,7 @@ add_library(bmoe_server_core STATIC
     plan_view.cpp
     device_pictures.cpp
     agent_tools.cpp
+    context_salience.cpp
     agent_skills.cpp
     agent_schedule.cpp
     agent_store.cpp

@@ -1,4 +1,5 @@
 #include "agent_tools.h"
+#include "context_salience.h"
 
 #include "text_util.h"
 #include "json_util.h"
@@ -515,6 +516,8 @@ ToolOutput read_file(const std::string & ws, const json & a) {
                ": read on with start_line=" + std::to_string(cut_at) + "]";
     else if (out.empty())
         out = n == 0 ? "(empty file)" : "(no lines in that range: the file has " + std::to_string(n) + ")";
+    // Big reads: drop sustained high-entropy noise blocks only; clean files stay verbatim.
+    out = compact_context(out).text;
     return {true, out, "", workspace_relative(ws, path)};
 }
 

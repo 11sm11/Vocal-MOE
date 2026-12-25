@@ -315,11 +315,13 @@
       {#if extras.length}
         <!-- Image is listed whenever the local model is the route, disabled with the reason while it
              reads no images: the feature is found before it can be used, as on the phones. -->
-        <Menu items={extras} label={t('composer.more')} onselect={extra} switches chevron={false}>
+        <!-- On a phone the "+" goes first, at the left end of the bar, so its menu opens rightward
+             from the left edge and stays on the screen. -->
+        <span class="more"><Menu items={extras} label={t('composer.more')} onselect={extra} switches chevron={false}>
           {#snippet trigger()}
             <Icon name="plus" size={16} /><span class="visually-hidden">{t('composer.more')}</span>
           {/snippet}
-        </Menu>
+        </Menu></span>
         {#if choose}<span class="state">{t('choose.on')}</span>{/if}
         {#if rag.composerBadge}
           <div class="docs-pill-wrap" bind:this={docPickerWrap}>
@@ -569,9 +571,19 @@
     }
   }
   /* A phone's width: one row, the model's chip taking what the icons leave, Send always last. */
+  .more {
+    display: inline-flex;
+  }
   @media (max-width: 640px) {
     .bar {
       flex-wrap: nowrap;
+    }
+    .more {
+      order: -1;
+    }
+    .more :global(.pop) {
+      min-width: min(16rem, calc(100vw - 2rem));
+      max-width: calc(100vw - 2rem);
     }
     .route {
       flex: 1 1 auto;

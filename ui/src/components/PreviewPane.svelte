@@ -212,6 +212,7 @@
     flex-direction: column;
     height: 100%;
     min-width: 0;
+    max-width: 100%;
     background: var(--bg);
     border-left: var(--edge) solid var(--line);
   }
@@ -226,12 +227,23 @@
     align-items: center;
     gap: var(--s2);
     min-height: 3rem;
+    min-width: 0;
     padding: 0 var(--s2) 0 var(--s4);
+  }
+  /* The buttons keep their size and stay on the screen; a long name or path gives way instead. */
+  header button {
+    flex: none;
+  }
+  header > :global(svg) {
+    flex: none;
   }
   .name {
     font-weight: 600;
     font-size: var(--fs-md);
     white-space: nowrap;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .path {
     font-family: var(--mono);

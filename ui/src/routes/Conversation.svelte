@@ -254,6 +254,20 @@
     }
     .head {
       min-height: 2.5rem;
+      /* A phone's width: when the folder, the mode, the system prompt and the preview do not fit
+         on one line, they go on to the next instead of past the right edge. */
+      flex-wrap: wrap;
+      row-gap: var(--s1);
+      padding-block: var(--s1);
+    }
+    .head .badge {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .head button {
+      flex: none;
+      max-width: 100%;
     }
   }
   .log {

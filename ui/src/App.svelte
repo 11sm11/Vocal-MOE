@@ -368,6 +368,7 @@
     position: fixed;
     inset: 0;
     width: auto;
+    max-width: 100vw;
     z-index: 30;
   }
   /* Held above the top edge until focused: never parked off to a side, past the screen. */

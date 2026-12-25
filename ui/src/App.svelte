@@ -28,6 +28,7 @@
   import { prefs, PREVIEW_MAX, PREVIEW_MIN } from './stores/prefs.svelte';
   import { t } from './lib/text';
   import { preview } from './stores/preview.svelte';
+  import { PreviewAutoOpen } from './lib/previewAuto';
   import { router } from './stores/router.svelte';
   import { server } from './stores/server.svelte';
 
@@ -109,6 +110,18 @@
     const id = agent.currentId;
     untrack(() => {
       if (preview.open && preview.conversation !== id) preview.close();
+    });
+  });
+
+  // open_preview finished in the open conversation: the Preview drawer shows that file.
+  const autoPreview = new PreviewAutoOpen();
+  $effect(() => {
+    const id = agent.currentId;
+    const loading = agent.loadingCurrent;
+    const items = agent.items;
+    untrack(() => {
+      const next = autoPreview.update(id, loading, items);
+      if (next && id) preview.show(id, next.path, next.title);
     });
   });
 
@@ -343,6 +356,13 @@
     flex: none;
     height: 100%;
     min-width: 0;
+    animation: preview-slide var(--fast) var(--ease);
+  }
+  /* Slides in from the right edge. */
+  @keyframes preview-slide {
+    from {
+      transform: translateX(100%);
+    }
   }
   .preview.overlay {
     position: fixed;

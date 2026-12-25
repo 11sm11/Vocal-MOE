@@ -159,6 +159,7 @@ const char * content_type_of(const std::string & path) {
                                                                   {".gif", "image/gif"},
                                                                   {".webp", "image/webp"},
                                                                   {".svg", "image/svg+xml"},
+                                                                  {".bmp", "image/bmp"},
                                                                   {".pdf", "application/pdf"},
                                                                   {".csv", "text/csv; charset=utf-8"}};
     std::string ext = fs::u8path(path).extension().u8string();
@@ -497,6 +498,8 @@ void register_conversation_routes(httplib::Server & svr, const AgentRouteDeps & 
         // Whatever the file holds is shown, never run as part of this origin: its policy is the one
         // every preview response gets (preview_headers in access.h), set after routing, in one place.
         res.set_header("Content-Disposition", "inline");
+        // An edited page or an updated image is read again, never taken from the browser's cache.
+        res.set_header("Cache-Control", "no-store");
     });
 }
 
@@ -515,6 +518,29 @@ void register_workspace_routes(httplib::Server & svr, const AgentRouteDeps & d) 
             return send_error(res, 400, err, "not_a_folder");
         send_json(res, w);
     });
+    // The Preview drawer, by workspace: an HTML page or an image inside it, sandboxed like every
+    // workspace tool (preview_target). Its policy is the preview one (preview_headers, access.h).
+    svr.Get(R"(/api/workspaces/([^/]+)/preview)", [&d](const httplib::Request & req, httplib::Response & res) {
+        json w;
+        if (!d.store->workspace(req.matches[1].str(), w))
+            return send_error(res, 404, "no such workspace", "not_found");
+        if (!req.has_param("path") || req.get_param_value("path").empty())
+            return send_error(res, 400, "path is missing", "invalid_request");
+        const PreviewTarget t = preview_target(w.value("path", ""), req.get_param_value("path"));
+        if (!t.ok)
+            return send_error(res, t.status, t.err,
+                              t.status == 403   ? "outside_workspace"
+                              : t.status == 404 ? "not_found"
+                              : t.status == 413 ? "too_large"
+                                                : "unsupported");
+        std::ifstream f(fs::u8path(t.abs), std::ios::binary);
+        std::ostringstream ss;
+        ss << f.rdbuf();
+        res.set_content(ss.str(), t.mime);
+        res.set_header("Content-Disposition", "inline");
+        res.set_header("Cache-Control", "no-store");
+    });
+
     svr.Delete(R"(/api/workspaces/([^/]+))", [&d](const httplib::Request & req, httplib::Response & res) {
         if (!d.store->remove_workspace(req.matches[1].str()))
             return send_error(res, 404, "no such workspace", "not_found");

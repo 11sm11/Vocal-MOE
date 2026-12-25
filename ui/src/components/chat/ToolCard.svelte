@@ -2,6 +2,7 @@
   import type { IconName } from '../Icon.svelte';
   export const TOOL_ICON: Record<string, IconName> = {
     read_file: 'file',
+    open_preview: 'eye',
     file_glob_search: 'folder',
     grep_search: 'search',
     get_info: 'info',
@@ -34,6 +35,7 @@
   import { draftText, tailLines } from '../../lib/toolDraft';
   import { agent } from '../../stores/agent.svelte';
   import { preview } from '../../stores/preview.svelte';
+  import { previewRequest } from '../../lib/previewAuto';
   import { t } from '../../lib/text';
   import GeneratedImage from './GeneratedImage.svelte';
   import { imageGen, imageGenAvailable, toolImages, withoutToolImages } from '../../lib/imageGen';
@@ -67,6 +69,8 @@
       }, () => {});
     }
   });
+  // The title open_preview was given, if any: the drawer header shows it.
+  let previewTitle = $derived(item.tool === 'open_preview' ? (previewRequest(item)?.title ?? '') : '');
   let resultText = $derived(item.result && made.length ? withoutToolImages(item.result) : item.result);
 </script>
 
@@ -86,8 +90,8 @@
       <span class="badge {STATE_TONE[item.state] ?? ''}">{t(`tool.state.${item.state}`)}</span>
     {/if}
     {#if item.file && item.state === 'done'}
-      <button type="button" class="ghost small" onclick={() => preview.show(conversation, item.file ?? '')}>
-        <Icon name="eye" size={15} />{t('preview.open')}
+      <button type="button" class="ghost small" onclick={() => preview.show(conversation, item.file ?? '', previewTitle)}>
+        <Icon name="eye" size={15} />{item.tool === 'open_preview' ? t('preview.openIn') : t('preview.open')}
       </button>
     {/if}
     {#if !waiting && item.state !== 'composing' && (item.result || item.diff || detail || item.args)}

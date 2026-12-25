@@ -521,6 +521,65 @@ ToolOutput read_file(const std::string & ws, const json & a) {
     return {true, out, "", workspace_relative(ws, path)};
 }
 
+PreviewTarget preview_target(const std::string & root, const std::string & requested) {
+    PreviewTarget t;
+    if (requested.empty()) {
+        t.status = 400;
+        t.err = "path is missing";
+        return t;
+    }
+    if (!resolve_in_workspace(root, requested, t.abs, t.err)) {
+        t.status = 403;
+        return t;
+    }
+    std::error_code ec;
+    if (!fs::is_regular_file(fs::u8path(t.abs), ec)) {
+        t.status = 404;
+        t.err = "no such file: " + requested;
+        return t;
+    }
+    std::string ext = fs::u8path(t.abs).extension().u8string();
+    for (char & c : ext)
+        c = (char) std::tolower((unsigned char) c);
+    static const std::pair<const char *, const char *> images[] = {
+        {".png", "image/png"}, {".jpg", "image/jpeg"}, {".jpeg", "image/jpeg"}, {".webp", "image/webp"},
+        {".gif", "image/gif"}, {".svg", "image/svg+xml"}, {".bmp", "image/bmp"}};
+    if (ext == ".html" || ext == ".htm") {
+        t.kind = "html";
+        t.mime = "text/html; charset=utf-8";
+    } else {
+        for (const auto & [e, m] : images)
+            if (ext == e) {
+                t.kind = "image";
+                t.mime = m;
+            }
+    }
+    if (t.kind.empty()) {
+        t.status = 415;
+        t.err = requested + " is not an HTML page or an image (html, htm, png, jpg, jpeg, webp, gif, svg, bmp)";
+        return t;
+    }
+    if (fs::file_size(fs::u8path(t.abs), ec) > k_preview_max_bytes) {
+        t.status = 413;
+        t.err = requested + " is too large to preview";
+        return t;
+    }
+    t.rel = workspace_relative(root, t.abs);
+    t.ok = true;
+    return t;
+}
+
+ToolOutput open_preview(const std::string & ws, const json & args) {
+    const std::string requested = arg_string(args, "path");
+    const PreviewTarget t = preview_target(ws, requested);
+    if (!t.ok) return fail(t.err);
+    std::string title = arg_string(args, "title");
+    if (title.empty()) title = fs::u8path(t.rel).filename().u8string();
+    const std::string message = "Opened preview for " + t.rel + " (" + t.kind + ")";
+    const std::string text = json{{"path", t.rel}, {"kind", t.kind}, {"title", title}, {"message", message}}.dump();
+    return {true, text, "", t.rel};
+}
+
 ToolOutput file_glob_search(const std::string & ws, const json & a) {
     const std::string req = arg_string(a, "path", ".");
     std::string base, err;

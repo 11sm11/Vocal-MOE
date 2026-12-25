@@ -70,6 +70,10 @@ const ToolSpec k_tools[] = {
      R"j({"type":"object","properties":{"path":{"type":"string","description":"Path to the file to edit"},"edits":{"type":"array","description":"One or more exact text replacements to apply","items":{"type":"object","properties":{"old_text":{"type":"string","description":"Exact text to find; must be unique in the file and must not overlap with other edits"},"new_text":{"type":"string","description":"Text to replace old_text with"}},"required":["old_text","new_text"]}}},"required":["path","edits"]})j"},
     {"exec_shell_command", Kind::Change, "Execute a shell command and return its output (stdout and stderr combined).",
      R"j({"type":"object","properties":{"command":{"type":"string","description":"Shell command to execute"},"timeout":{"type":"integer","description":"Timeout in seconds (default 10, max 120)"},"max_output_size":{"type":"integer","description":"Maximum output size in bytes (default 12288)"}},"required":["command"]})j"},
+    {"open_preview", Kind::Read,
+     "Open an HTML file or image from the workspace in the user's side Preview drawer. Use after writing an HTML "
+     "page/app/visualization or whenever the user asks to view/open an image or HTML file.",
+     R"j({"type":"object","properties":{"path":{"type":"string","description":"Path, relative to the workspace, of an .html/.htm file or an image (.png, .jpg, .jpeg, .webp, .gif, .svg, .bmp)"},"title":{"type":"string","description":"Optional title for the preview's header (default: the file name)"}},"required":["path"]})j"},
     {"use_skill", Kind::Skill, "Read the instructions of one of the skills listed in the system prompt.",
      R"j({"type":"object","properties":{"name":{"type":"string"}},"required":["name"]})j"},
 };
@@ -109,6 +113,7 @@ std::string title_for(const std::string & tool, const json & a) {
     if (tool == "edit_file") return of("Edit ", arg(a, "path"));
     if (tool == "exec_shell_command") return of("Run ", short_text(arg(a, "command"), 60));
     if (tool == "use_skill") return of("Use the skill ", arg(a, "name"));
+    if (tool == "open_preview") return of("Preview ", arg(a, "path"));
     // DarkProof: the phone app's own tools (examples/android, tools/).
     if (tool == "web_search") return of("Search the web for \"", short_text(arg(a, "query"), 60), "\"");
     if (tool == "web_fetch") return of("Read ", short_text(arg(a, "url"), 80));
@@ -822,6 +827,8 @@ json Agent::run_tool(Run & run, const json & conv, const ChatToolCall & call, co
         o = file_glob_search(ws, args);
     else if (call.name == "grep_search")
         o = grep_search(ws, args);
+    else if (call.name == "open_preview")
+        o = open_preview(ws, args);
     else if (call.name == "get_info")
         o = {true, json{{"os", d_.os_name}, {"cwd", ws}}.dump(), "", ""};
     else if (call.name == "write_file" || call.name == "edit_file") {

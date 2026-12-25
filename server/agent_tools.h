@@ -89,6 +89,28 @@ ToolOutput read_file(const std::string & ws, const json & args);
 ToolOutput file_glob_search(const std::string & ws, const json & args);
 ToolOutput grep_search(const std::string & ws, const json & args);
 
+// The Preview drawer: what PATH (relative to the workspace ROOT) is for a preview, checked the
+// way every workspace tool checks a path (resolve_in_workspace). KIND is "html" (.html, .htm) or
+// "image" (.png, .jpg, .jpeg, .webp, .gif, .svg, .bmp), MIME its exact type, REL the
+// workspace-relative path, ABS the resolved file. On a refusal STATUS is the HTTP status that
+// says why (400 no path, 403 outside the workspace, 404 missing, 413 over k_preview_max_bytes, 415
+// not a page or an image) and ERR the reason.
+struct PreviewTarget {
+    bool ok = false;
+    int status = 200;
+    std::string err;
+    std::string abs;
+    std::string rel;
+    std::string kind;
+    std::string mime;
+};
+PreviewTarget preview_target(const std::string & root, const std::string & requested);
+
+// The open_preview tool: checks the path with preview_target and answers the model with the file's
+// relative path, kind and title (the title argument, or the file name). file is the relative
+// path, which the UI opens in the Preview drawer.
+ToolOutput open_preview(const std::string & ws, const json & args);
+
 // A whole file, refused past k_read_max_file_bytes.
 bool read_whole(const std::string & path, std::string & out, std::string & err);
 // `content` as the whole file, its folders created.

@@ -7,6 +7,9 @@
   import { codeFileName } from '../../lib/codeDownload';
   import { saveText } from '../../lib/save';
   import { t } from '../../lib/text';
+  import { isRunnableBlock } from '../../lib/previewAuto';
+  import { preview } from '../../stores/preview.svelte';
+  import { agent } from '../../stores/agent.svelte';
 
   let { text }: { text: string } = $props();
   let html = $derived(renderMarkdown(text));
@@ -40,6 +43,18 @@
         const buttons = document.createElement('span');
         buttons.className = 'code-buttons';
         buttons.append(btn, dl);
+        // An HTML (or SVG) block can be run in the Preview drawer, with no workspace needed.
+        if (isRunnableBlock(lang, pre.textContent ?? '')) {
+          const run = document.createElement('button');
+          run.type = 'button';
+          run.className = 'ghost small code-run';
+          run.title = t('preview.run');
+          run.setAttribute('aria-label', t('preview.run'));
+          run.innerHTML =
+            '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>';
+          run.addEventListener('click', () => preview.showHtml(agent.currentId, pre.textContent ?? '', lang || 'html'));
+          buttons.prepend(run);
+        }
         bar.append(name, buttons);
         wrap.prepend(bar);
       }
@@ -134,6 +149,10 @@
   }
   .md :global(.code-bar button) {
     font-family: var(--ui);
+  }
+  .md :global(.code-run) {
+    display: inline-flex;
+    align-items: center;
   }
   .md :global(img) {
     max-width: 100%;

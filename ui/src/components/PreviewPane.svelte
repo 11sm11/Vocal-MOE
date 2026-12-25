@@ -11,6 +11,7 @@
   import { highlight } from '../lib/highlight';
   import { extOf, FRAMED, PREVIEW_TEXT_LIMIT, previewKind, type PreviewKind } from '../lib/preview';
   import { preview } from '../stores/preview.svelte';
+  import { saveBlob } from '../lib/save';
   import { t } from '../lib/text';
   import { errorText } from '../lib/api';
 
@@ -22,6 +23,7 @@
   let error = $state('');
   let cut = $state(false);
   let objectUrl = '';
+  let srcdoc = $state('');
 
   function release() {
     if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -39,7 +41,20 @@
   $effect(() => {
     const conv = preview.conversation;
     const path = preview.path;
+    const inline = preview.html;
     void preview.revision;
+    if (preview.open && inline) {
+      // An HTML code block from a chat message: run from memory, no file to read.
+      release();
+      loading = false;
+      error = '';
+      text = '';
+      kind = 'html';
+      src = '';
+      srcdoc = inline;
+      return;
+    }
+    srcdoc = '';
     if (!preview.open || !conv || !path) return;
     const ac = new AbortController();
     load(conv, path, ac.signal);
@@ -86,8 +101,56 @@
 
   $effect(() => () => release());
 
-  let name = $derived(preview.path.split('/').pop() ?? preview.path);
+  let name = $derived(preview.title || (preview.path.split('/').pop() ?? preview.path));
   let highlighted = $derived(kind === 'code' ? highlight(text, extOf(preview.path)) : '');
+  // Open in new tab: the file is fetched with the key (a new tab's own request cannot carry it) and
+  // shown from memory. A page goes in a sandboxed frame there too, so its script never runs as this app.
+  async function openTab() {
+    const tab = window.open('', '_blank');
+    if (!tab) return;
+    tab.opener = null;
+    try {
+      const inline = preview.html;
+      const f = inline
+        ? { blob: new Blob([inline], { type: 'text/html' }), type: 'text/html' }
+        : await agentApi.file(preview.conversation, preview.path);
+      const url = URL.createObjectURL(f.blob);
+      const k = previewKind(preview.path, f.type);
+      const doc = tab.document;
+      doc.title = name;
+      doc.body.style.margin = '0';
+      if (FRAMED.has(k)) {
+        const frame = doc.createElement('iframe');
+        frame.setAttribute('sandbox', 'allow-scripts');
+        frame.referrerPolicy = 'no-referrer';
+        frame.src = url;
+        frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;background:white';
+        doc.body.appendChild(frame);
+      } else if (k === 'image' || k === 'svg') {
+        const img = doc.createElement('img');
+        img.src = url;
+        img.alt = name;
+        img.style.cssText = 'display:block;margin:auto;max-width:100%;max-height:100vh;object-fit:contain';
+        doc.body.style.cssText = 'margin:0;min-height:100vh;display:grid;place-items:center;background:#1e1e1e';
+        doc.body.appendChild(img);
+      } else {
+        tab.location.href = url;
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch {
+      tab.close();
+    }
+  }
+
+  async function download() {
+    try {
+      const f = await agentApi.file(preview.conversation, preview.path);
+      saveBlob(preview.path.split('/').pop() ?? preview.path, f.blob);
+    } catch {
+      // The pane's own error state says when the file cannot be read.
+    }
+  }
+
   function onkey(e: KeyboardEvent) {
     if (e.key === 'Escape' && preview.fullscreen) preview.fullscreen = false;
   }
@@ -102,6 +165,10 @@
     {#if preview.path !== name}<span class="path muted">{preview.path}</span>{/if}
     <span class="spacer"></span>
     <button type="button" class="ghost icon small" title={t('preview.refresh')} aria-label={t('preview.refresh')} onclick={() => preview.refresh()}><Icon name="refresh" size={16} /></button>
+    {#if kind === 'image' && src}
+      <button type="button" class="ghost icon small" title={t('preview.download')} aria-label={t('preview.download')} onclick={download}><Icon name="download" size={16} /></button>
+    {/if}
+    <button type="button" class="ghost icon small" title={t('preview.newTab')} aria-label={t('preview.newTab')} onclick={openTab}><Icon name="external" size={16} /></button>
     <button type="button" class="ghost icon small" title={preview.fullscreen ? t('preview.exitFull') : t('preview.full')} aria-label={preview.fullscreen ? t('preview.exitFull') : t('preview.full')} aria-pressed={preview.fullscreen} onclick={() => (preview.fullscreen = !preview.fullscreen)}><Icon name="expand" size={16} /></button>
     <button type="button" class="ghost icon small" title={t('action.close')} aria-label={t('preview.close')} onclick={() => preview.close()}><Icon name="close" size={16} /></button>
   </header>
@@ -115,6 +182,10 @@
       </div>
     {:else if loading && !src && !text}
       <div class="skel"><span class="skeleton"></span><span class="skeleton"></span><span class="skeleton short"></span></div>
+    {:else if srcdoc}
+      {#key preview.revision}
+        <iframe title={t('preview.frame', { name })} {srcdoc} sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+      {/key}
     {:else if FRAMED.has(kind) && src}
       {#key src}
         <iframe title={t('preview.frame', { name })} {src} sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
@@ -207,6 +278,7 @@
   .image img {
     max-width: 100%;
     max-height: 100%;
+    object-fit: contain;
     border-radius: var(--radius-sm);
     border: var(--edge) solid var(--line);
   }

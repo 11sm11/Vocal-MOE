@@ -370,6 +370,14 @@ const std::vector<std::pair<std::string, std::string>> & security_headers() {
 }
 
 bool is_preview_path(const std::string & path) {
+    // /api/workspaces/<id>/preview, with exactly one segment for the id.
+    static const std::string whead = "/api/workspaces/";
+    static const std::string wtail = "/preview";
+    if (path.size() > whead.size() + wtail.size() && path.compare(0, whead.size(), whead) == 0 &&
+        path.compare(path.size() - wtail.size(), wtail.size(), wtail) == 0) {
+        const std::string id = path.substr(whead.size(), path.size() - whead.size() - wtail.size());
+        if (!id.empty() && id.find('/') == std::string::npos) return true;
+    }
     // /api/conversations/<id>/file, with exactly one segment for the id.
     static const std::string head = "/api/conversations/";
     static const std::string tail = "/file";

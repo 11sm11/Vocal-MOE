@@ -2157,11 +2157,71 @@ static void rag_store_tests() {
     }
 }
 
+static void preview_tests() {
+    TempDir root("preview"), outside("preview_outside");
+    spit(root.path / "page.html", "<!doctype html><p>hi</p>\n");
+    spit(root.path / "sub" / "App.HTM", "<p>app</p>\n");
+    spit(root.path / "img" / "chart.png", std::string("\x89PNG\r\n\x1a\n", 8));
+    spit(root.path / "photo.JPG", "jpeg");
+    spit(root.path / "a.bmp", "BM");
+    spit(root.path / "notes.md", "# notes\n");
+    spit(outside.path / "secret.html", "<p>secret</p>\n");
+    const std::string r = root.path.u8string();
+
+    PreviewTarget t = preview_target(r, "page.html");
+    check(t.ok && t.kind == "html" && t.mime == "text/html; charset=utf-8" && t.rel == "page.html",
+          "preview: an .html page is html, text/html; charset=utf-8");
+    t = preview_target(r, "sub/App.HTM");
+    check(t.ok && t.kind == "html" && t.rel == "sub/App.HTM", "preview: .HTM in a folder, extension case ignored");
+    t = preview_target(r, "img/chart.png");
+    check(t.ok && t.kind == "image" && t.mime == "image/png" && t.rel == "img/chart.png",
+          "preview: a .png is an image, image/png");
+    t = preview_target(r, "photo.JPG");
+    check(t.ok && t.mime == "image/jpeg", "preview: .JPG is image/jpeg");
+    t = preview_target(r, "a.bmp");
+    check(t.ok && t.mime == "image/bmp", "preview: .bmp is image/bmp");
+    check(preview_target(r, "").status == 400, "preview: no path is 400");
+    t = preview_target(r, "../preview_outside/secret.html");
+    check(!t.ok && t.status == 403, "preview: a .. path out of the workspace is 403");
+    t = preview_target(r, (outside.path / "secret.html").u8string());
+    check(!t.ok && t.status == 403, "preview: an absolute path outside is 403");
+    check(preview_target(r, "missing.html").status == 404, "preview: a missing file is 404");
+    check(preview_target(r, "sub").status == 404, "preview: a folder is not a file");
+    check(preview_target(r, "notes.md").status == 415, "preview: a file that is not a page or an image is 415");
+    std::error_code ec;
+    fs::create_directory_symlink(outside.path, root.path / "link_out", ec);
+    if (!ec)
+        check(preview_target(r, "link_out/secret.html").status == 403, "preview: a link to a folder outside is 403");
+    {
+        std::ofstream big(root.path / "big.png", std::ios::binary);
+        big.seekp((std::streamoff) k_preview_max_bytes);
+        big.put('x');
+    }
+    check(preview_target(r, "big.png").status == 413, "preview: a file past the preview cap is 413");
+
+    ToolOutput o = open_preview(r, {{"path", "img/chart.png"}});
+    check(o.ok && o.file == "img/chart.png", "open_preview: an image succeeds and names its file");
+    json j = json::parse(o.text, nullptr, false);
+    check(j.is_object() && j.value("path", "") == "img/chart.png" && j.value("kind", "") == "image" &&
+              j.value("title", "") == "chart.png" &&
+              j.value("message", "") == "Opened preview for img/chart.png (image)",
+          "open_preview: the result carries path, kind, the file name as title, and the message");
+    o = open_preview(r, {{"path", "sub/App.HTM"}, {"title", "My app"}});
+    j = json::parse(o.text, nullptr, false);
+    check(o.ok && j.is_object() && j.value("kind", "") == "html" && j.value("title", "") == "My app",
+          "open_preview: a page succeeds, with the title given");
+    check(!open_preview(r, {{"path", "missing.png"}}).ok, "open_preview: a missing file fails");
+    check(!open_preview(r, {{"path", "../preview_outside/secret.html"}}).ok, "open_preview: a .. path fails");
+    check(!open_preview(r, {{"path", "notes.md"}}).ok, "open_preview: an unsupported type fails");
+    check(!open_preview(r, json::object()).ok, "open_preview: no path fails");
+}
+
 int main() {
     confinement_tests();
     classifier_tests();
     diff_tests();
     workspace_tool_tests();
+    preview_tests();
     mcp_tests();
     skill_tests();
     schedule_tests();

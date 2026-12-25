@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.bigmoeonedge.app.chat.ConversationStatus
 import io.bigmoeonedge.app.engine.Engine
+import io.bigmoeonedge.app.R
 import kotlinx.coroutines.delay
 
 /** What the engine is doing, in words ([ConversationStatus]), for an empty conversation's welcome. */

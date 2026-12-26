@@ -38,7 +38,7 @@
   import { previewRequest } from '../../lib/previewAuto';
   import { t } from '../../lib/text';
   import GeneratedImage from './GeneratedImage.svelte';
-  import { imageGen, imageGenAvailable, toolImages, withoutToolImages } from '../../lib/imageGen';
+  import { imageGen, chatImagesAvailable, toolImages, webChatImages, withoutToolImages } from '../../lib/imageGen';
 
   let { item, conversation }: { item: ToolItem; conversation: string } = $props();
   let waiting = $derived(item.state === 'waiting');
@@ -59,11 +59,11 @@
   // so a long call is watched as it grows rather than as a size.
   let live = $derived(item.state === 'composing' && item.draft ? tailLines(draftText(item.draft)) : '');
   // Images the generate_image tool saved (Windows app): shown under the call, read from the app.
-  let made = $derived(imageGenAvailable() && item.state === 'done' ? toolImages(item.result) : []);
+  let made = $derived(chatImagesAvailable() && item.state === 'done' ? toolImages(item.result) : []);
   let madeSrc = $state<Record<string, string>>({});
   $effect(() => {
     for (const f of made) {
-      if (madeSrc[f]) continue;
+      if (madeSrc[f] || webChatImages()) continue;
       imageGen.read(f).then((src) => {
         if (src) madeSrc = { ...madeSrc, [f]: src };
       }, () => {});

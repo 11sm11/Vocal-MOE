@@ -25,7 +25,7 @@
   import { href } from '../../lib/route';
   import { TOUCH_OR_NARROW } from '../../lib/media';
   import { decisions } from '../../stores/decisions.svelte';
-  import { editPrompt, imageGenAvailable, imaginePrompt, type ImageReference } from '../../lib/imageGen';
+  import { editPrompt, chatImagesAvailable, imaginePrompt, type ImageReference } from '../../lib/imageGen';
   import { imageChat } from '../../stores/imageChat.svelte';
 
   let text = $state('');
@@ -158,7 +158,7 @@
     if (!canSend) return;
     const msg = text;
     // /imagine <description>: drawn on this computer, without asking the model.
-    const imagine = imageGenAvailable() ? imaginePrompt(msg) : null;
+    const imagine = chatImagesAvailable() ? imaginePrompt(msg) : null;
     if (imagine !== null && !choose) {
       text = '';
       if (!(await imageChat.imagine(imagine))) text = msg;
@@ -166,7 +166,7 @@
       return;
     }
     // /edit <instructions>: edits the attached image, or else the latest image made in this chat.
-    const edit = imageGenAvailable() ? editPrompt(msg) : null;
+    const edit = chatImagesAvailable() ? editPrompt(msg) : null;
     if (edit !== null && !choose) {
       if (!edit) {
         imageChat.fail(t('imagegen.edit.noPrompt'));

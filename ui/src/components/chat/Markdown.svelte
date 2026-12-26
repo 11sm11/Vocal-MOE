@@ -3,6 +3,7 @@
   // every code block. The buttons are this UI's own, added after the sanitiser ran: the model's text
   // can carry none.
   import { renderMarkdown } from '../../lib/markdown';
+  import { markdownImages } from '../../lib/markdownImages';
   import { copier } from '../../lib/clipboard';
   import { codeFileName } from '../../lib/codeDownload';
   import { saveText } from '../../lib/save';
@@ -64,7 +65,7 @@
   }
 </script>
 
-<div class="md" use:copyButtons={html}>{@html html}</div>
+<div class="md" use:copyButtons={html} use:markdownImages={html}>{@html html}</div>
 
 <style>
   .md {

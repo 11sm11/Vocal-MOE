@@ -1194,6 +1194,62 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   color: var(--err);
   line-height: 1.4;
 }
+
+/* ---- images, attachments and the + menu ---- */
+.composer-area { position: relative; }
+.composer { padding-left: 6px; }
+#plus-btn {
+  width: 38px; height: 38px; flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--text); font-size: 26px; line-height: 1;
+}
+#plus-btn[aria-expanded="true"] { background: var(--surface-2); }
+.plus-menu {
+  position: absolute; left: calc(12px + env(safe-area-inset-left));
+  bottom: calc(100% + 4px); z-index: 15;
+  min-width: 190px; padding: 6px;
+  background: var(--surface-2); border: 1px solid var(--line-strong);
+  border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.4);
+  display: flex; flex-direction: column;
+}
+.plus-menu button {
+  text-align: left; padding: 12px 14px; border-radius: 8px;
+  font-size: 15px; color: var(--text);
+}
+.plus-menu button:hover { background: var(--surface); }
+.pending-attachments {
+  display: flex; flex-wrap: wrap; gap: 8px;
+  padding: 6px 2px 10px; max-height: 30vh; overflow-y: auto;
+}
+.attachment-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  max-width: 100%; padding: 4px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--surface);
+}
+.attachment-chip img { display: block; width: 52px; height: 52px; object-fit: cover; border-radius: 6px; }
+.attachment-name { padding: 0 4px 0 6px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.attachment-remove { width: 30px; height: 30px; flex-shrink: 0; font-size: 20px; color: var(--muted); }
+.attachment-error { margin: 4px 2px 8px; color: #ff9b91; font-size: 13px; }
+.chat-image {
+  display: block; max-width: 100%; max-height: 32rem;
+  object-fit: contain; border-radius: 10px; cursor: zoom-in;
+  margin: 6px 0;
+}
+.generated-image { margin: 0; max-width: min(100%, 40rem); align-self: flex-start; }
+.generated-image figcaption, .image-missing { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.sent-file { margin: 4px 0; overflow-wrap: anywhere; }
+.sent-file summary { cursor: pointer; font-weight: 600; }
+.image-viewer { background: rgba(0,0,0,.94); flex-direction: column; gap: 12px; }
+.image-viewer img { max-width: 100%; max-height: calc(100% - 100px); min-height: 0; object-fit: contain; }
+.image-viewer-actions { display: flex; gap: 12px; align-items: center; }
+.image-viewer-actions a, .image-viewer-actions button {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 42px; padding: 0 18px; border-radius: 10px;
+  background: var(--surface-2); color: var(--text); text-decoration: none;
+  border: 1px solid var(--line-strong); font-size: 15px;
+}
+.image-viewer-note { margin: 0; color: var(--muted); font-size: 13px; text-align: center; }
 </style>
 </head>
 <body>
@@ -1244,7 +1300,17 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   </div>
 
   <div class="composer-area">
+    <div id="plus-menu" class="plus-menu hidden" role="menu" aria-label="Add to message">
+      <button id="upload-image-btn" type="button" role="menuitem">Upload image</button>
+      <button id="upload-file-btn" type="button" role="menuitem">Upload file</button>
+      <button id="imagine-btn" type="button" role="menuitem">Imagine</button>
+    </div>
+    <input id="image-upload" type="file" accept="image/*" multiple hidden>
+    <input id="file-upload" type="file" multiple hidden>
+    <div id="pending-attachments" class="pending-attachments hidden"></div>
+    <p id="attachment-error" class="attachment-error hidden" role="alert"></p>
     <div class="composer">
+      <button id="plus-btn" type="button" aria-label="Add attachment or image" aria-haspopup="menu" aria-controls="plus-menu" aria-expanded="false">+</button>
       <textarea id="prompt-input" rows="1" placeholder="Message…" enterkeyhint="send" aria-label="Message"></textarea>
       <button id="stop-btn" class="hidden" type="button">Stop</button>
       <button id="send-btn" type="button" aria-label="Send" disabled>
@@ -1331,6 +1397,15 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
       <button id="delete-confirm-btn" class="btn-text danger" type="button">Delete</button>
     </div>
   </div>
+</div>
+
+<div id="image-viewer" class="modal-backdrop image-viewer hidden" role="dialog" aria-modal="true" aria-label="Image">
+  <img id="image-viewer-img" alt="">
+  <div class="image-viewer-actions">
+    <a id="image-viewer-save" download>Save</a>
+    <button id="image-viewer-close" type="button">Close</button>
+  </div>
+  <p class="image-viewer-note">Touch and hold the image to save it to Photos.</p>
 </div>
 
 <script>
@@ -1562,6 +1637,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
     state.error = "";
     state.errorCode = "";
     state.sending = false;
+    resetImageSession();
     closeDrawer();
     closeAllModals();
     showLogin(SESSION_EXPIRED_MSG);
@@ -1667,6 +1743,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
     // Inline code first so markdown and stage directions inside backticks stay verbatim.
     var s = escaped.replace(/`([^`\n]+)`/g, function (_, code) {
       return stash('<code class="inline-code">' + code + "</code>");
+    });
+
+    // Images: only this server's generated images or inline raster images.
+    s = s.replace(/!\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g, function (_, alt, url) {
+      var safe = imageSource(url.replace(/&amp;/g, "&"));
+      if (!safe) return stash(alt);
+      return stash('<img data-image-src="' + escapeHtml(safe) + '" alt="' + alt + '">');
     });
 
     // Markdown links [text](url). Note quotes/amps are already escaped.
@@ -1817,6 +1900,582 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
     return { html: html.join(""), codeBlocks: codeBlocks };
   }
 
+  /* ---- generated images and attachments ---- */
+
+  var imageCache = Object.create(null);
+  var imageConversation = null;
+  var imageEpoch = 0;
+  var chatImages = [];
+  var chatImagesSeq = 0;
+  var sessionEpoch = 0;
+  var pendingImages = [];
+  var pendingFiles = [];
+  var attachmentQueue = Promise.resolve();
+  var attachmentReading = 0;
+  var attachmentError = "";
+  var imagineMode = false;
+  var imagining = false;
+
+  var plusBtn = el("plus-btn");
+  var plusMenu = el("plus-menu");
+  var imageInput = el("image-upload");
+  var fileInput = el("file-upload");
+
+  function safeImageName(name) {
+    return typeof name === "string" && name.length >= 5 && name.length <= 120 &&
+      /^[A-Za-z0-9._-]+\.png$/.test(name) && name.indexOf("..") === -1;
+  }
+
+  function imageSource(raw) {
+    if (typeof raw !== "string") return null;
+    var m = /^\/api\/generated-images\/file\/([^/?#]+)$/.exec(raw);
+    if (m && safeImageName(m[1])) return raw;
+    if (/^data:image\/(png|gif|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/i.test(raw)) return raw;
+    return null;
+  }
+
+  function generatedPath(file) {
+    return safeImageName(file) ? "/api/generated-images/file/" + file : null;
+  }
+
+  function clearImageCache() {
+    imageEpoch++;
+    Object.keys(imageCache).forEach(function (key) {
+      if (imageCache[key].url) URL.revokeObjectURL(imageCache[key].url);
+    });
+    imageCache = Object.create(null);
+    closeImageViewer();
+  }
+
+  function loadChatImages() {
+    var id = state.openConv ? state.openConv.id : null;
+    if (!id || !state.signedIn) return;
+    var seq = ++chatImagesSeq;
+    var session = sessionEpoch;
+    apiRequest("GET", "/api/generated-images/chat/" + encodeURIComponent(id), null, { noAutoLogout: true })
+      .then(function (list) {
+        if (!state.signedIn || session !== sessionEpoch || seq !== chatImagesSeq ||
+            !state.openConv || state.openConv.id !== id || !Array.isArray(list)) return;
+        var next = list.filter(function (im) { return im && safeImageName(im.file); });
+        if (JSON.stringify(next) !== JSON.stringify(chatImages)) {
+          chatImages = next;
+          renderTranscript();
+        }
+      })
+      .catch(function (err) {
+        if (err && err.status === 401 && session === sessionEpoch && state.signedIn) handleUnauthorized();
+      });
+  }
+
+  function syncImageConversation() {
+    var id = state.signedIn && state.openConv ? state.openConv.id : null;
+    if (id === imageConversation) return;
+    clearImageCache();
+    imageConversation = id;
+    chatImages = [];
+    chatImagesSeq++;
+    if (id) loadChatImages();
+  }
+
+  function getImageBlob(path) {
+    if (imageCache[path]) return imageCache[path].promise;
+    var entry = { url: "", promise: null };
+    var epoch = imageEpoch;
+    var token = state.token;
+    var headers = { Accept: "image/png" };
+    if (token) headers.Authorization = "Bearer " + token;
+    entry.promise = fetch(path, { headers: headers, cache: "no-store" }).then(function (res) {
+      if (res.status === 401 && epoch === imageEpoch && state.signedIn) handleUnauthorized();
+      if (!res.ok) throw new Error("Could not load image");
+      return res.blob();
+    }).then(function (blob) {
+      if (epoch !== imageEpoch) return "";
+      if (!/^image\/(png|gif|jpeg|webp)(?:;|$)/i.test(blob.type)) throw new Error("Not an image");
+      entry.url = URL.createObjectURL(blob);
+      return entry.url;
+    }).catch(function (err) {
+      if (imageCache[path] === entry) delete imageCache[path];
+      throw err;
+    });
+    imageCache[path] = entry;
+    return entry.promise;
+  }
+
+  function makeImage(source, alt) {
+    var safe = imageSource(source);
+    if (!safe) return document.createTextNode(alt || "");
+    var img = document.createElement("img");
+    img.className = "chat-image";
+    img.alt = alt || "Image";
+    var filename = safe.indexOf("data:") === 0
+      ? "image." + safe.slice(11, safe.indexOf(";")).replace("jpeg", "jpg")
+      : safe.slice(safe.lastIndexOf("/") + 1);
+    var show = function (url) {
+      if (!url) return;
+      img.src = url;
+      img.tabIndex = 0;
+      img.setAttribute("role", "button");
+      img.setAttribute("aria-label", "Open image: " + img.alt);
+      img.addEventListener("click", function () { openImageViewer(url, img.alt, filename); });
+      img.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          openImageViewer(url, img.alt, filename);
+        }
+      });
+    };
+    if (safe.indexOf("data:") === 0) {
+      show(safe);
+    } else {
+      var epoch = imageEpoch;
+      var cached = imageCache[safe];
+      if (cached && cached.url) show(cached.url);
+      else getImageBlob(safe).then(function (url) {
+        if (epoch === imageEpoch) show(url);
+      }).catch(function () {
+        if (epoch === imageEpoch && img.parentNode) {
+          var missing = document.createElement("span");
+          missing.className = "image-missing";
+          missing.textContent = (alt || "Image") + " (could not load)";
+          img.parentNode.replaceChild(missing, img);
+        }
+      });
+    }
+    return img;
+  }
+
+  function imageFigure(source, prompt) {
+    var fig = document.createElement("figure");
+    fig.className = "generated-image";
+    fig.appendChild(makeImage(source, prompt || "Generated image"));
+    if (prompt) {
+      var cap = document.createElement("figcaption");
+      cap.textContent = prompt;
+      fig.appendChild(cap);
+    }
+    return fig;
+  }
+
+  function openImageViewer(url, alt, filename) {
+    var img = el("image-viewer-img");
+    img.src = url;
+    img.alt = alt;
+    var save = el("image-viewer-save");
+    save.href = url;
+    save.setAttribute("download", filename);
+    el("image-viewer").classList.remove("hidden");
+    el("image-viewer-close").focus();
+  }
+
+  function closeImageViewer() {
+    var viewer = el("image-viewer");
+    if (!viewer) return;
+    viewer.classList.add("hidden");
+    el("image-viewer-img").removeAttribute("src");
+    el("image-viewer-save").removeAttribute("href");
+  }
+
+  function itemImages(item) {
+    var out = [];
+    if (item.kind === "tool" && item.tool === "generate_image" && item.state === "done") {
+      var re = /\[\[vocalmoe-image:([A-Za-z0-9._-]+\.png)\]\]/g;
+      var m;
+      while ((m = re.exec(item.result || "")) !== null) {
+        var p = generatedPath(m[1]);
+        if (p) out.push(p);
+      }
+    }
+    if (Array.isArray(item.images)) {
+      item.images.forEach(function (im) {
+        var src = typeof im === "string" ? im : (im && (im.url || (im.file ? generatedPath(im.file) : "")));
+        if (imageSource(src) && out.indexOf(src) === -1) out.push(src);
+      });
+    }
+    return out;
+  }
+
+  function hydrateMarkdownImages(body) {
+    var nodes = body.querySelectorAll("img[data-image-src]");
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      n.parentNode.replaceChild(makeImage(n.getAttribute("data-image-src"), n.getAttribute("alt")), n);
+    }
+  }
+
+  function renderUserText(bubble, text) {
+    var value = text || "";
+    var re = /^\[Attached file: ([^\n]*)\]\n([\s\S]*?)\n(?:\[\/Attached file\]|\[End of attached file\])(?:\n\n|$)/;
+    var found = false;
+    var m;
+    while ((m = re.exec(value)) !== null) {
+      found = true;
+      var details = document.createElement("details");
+      details.className = "sent-file";
+      var summary = document.createElement("summary");
+      summary.textContent = m[1];
+      var content = document.createElement("div");
+      content.textContent = m[2];
+      details.appendChild(summary);
+      details.appendChild(content);
+      bubble.appendChild(details);
+      value = value.slice(m[0].length);
+    }
+    if (!found) bubble.textContent = value;
+    else if (value) {
+      var rest = document.createElement("div");
+      rest.textContent = value;
+      bubble.appendChild(rest);
+    }
+  }
+
+  /* ---- composer attachments ---- */
+
+  function closePlusMenu() {
+    plusMenu.classList.add("hidden");
+    plusBtn.setAttribute("aria-expanded", "false");
+  }
+
+  function hasAttachments() {
+    return pendingImages.length > 0 || pendingFiles.length > 0;
+  }
+
+  function renderAttachments() {
+    var box = el("pending-attachments");
+    box.innerHTML = "";
+    function chip(label, src, remove) {
+      var c = document.createElement("div");
+      c.className = "attachment-chip";
+      if (src) {
+        var img = document.createElement("img");
+        img.src = src;
+        img.alt = label;
+        c.appendChild(img);
+      } else {
+        var name = document.createElement("span");
+        name.className = "attachment-name";
+        name.textContent = label;
+        c.appendChild(name);
+      }
+      var x = document.createElement("button");
+      x.type = "button";
+      x.className = "attachment-remove";
+      x.textContent = "\u00d7";
+      x.setAttribute("aria-label", "Remove " + label);
+      x.disabled = state.sending;
+      x.addEventListener("click", remove);
+      c.appendChild(x);
+      box.appendChild(c);
+    }
+    pendingImages.forEach(function (a) {
+      chip(a.name, a.data, function () {
+        pendingImages = pendingImages.filter(function (v) { return v !== a; });
+        renderComposer();
+      });
+    });
+    pendingFiles.forEach(function (a) {
+      chip(a.name, "", function () {
+        pendingFiles = pendingFiles.filter(function (v) { return v !== a; });
+        renderComposer();
+      });
+    });
+    if (imagineMode) chip("Imagine", "", function () { imagineMode = false; renderComposer(); });
+    box.classList.toggle("hidden", !box.childNodes.length);
+    var err = el("attachment-error");
+    err.textContent = attachmentError;
+    err.classList.toggle("hidden", !attachmentError);
+    dom.promptInput.placeholder = imagineMode ? "Describe an image…" : "Message…";
+  }
+
+  function readDataUrl(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve(String(reader.result || "")); };
+      reader.onerror = function () { reject(new Error("Could not read " + file.name)); };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function convertImage(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var w = img.naturalWidth, h = img.naturalHeight;
+          if (!w || !h) throw new Error("Could not read image");
+          var scale = Math.min(1, 2048 / Math.max(w, h));
+          var canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(w * scale));
+          canvas.height = Math.max(1, Math.round(h * scale));
+          var ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          var data = canvas.toDataURL("image/jpeg", 0.85);
+          URL.revokeObjectURL(url);
+          resolve(data);
+        } catch (e) {
+          URL.revokeObjectURL(url);
+          reject(new Error("Could not read " + file.name));
+        }
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        reject(new Error("Could not read " + file.name + ". Try a JPEG or PNG image."));
+      };
+      img.src = url;
+    });
+  }
+
+  async function readUploadImage(file) {
+    if (file.size > 16 * 1024 * 1024) throw new Error(file.name + " is larger than 16 MB.");
+    var type = (file.type || "").toLowerCase();
+    if (!type) {
+      var ext = file.name.split(".").pop().toLowerCase();
+      type = ({ png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", heic: "image/heic" })[ext] || "";
+    }
+    if (type.indexOf("image/") !== 0) throw new Error(file.name + " is not an image.");
+    var data;
+    if (/^image\/(png|gif|jpeg|webp)$/.test(type) && file.size <= 4 * 1024 * 1024) {
+      data = await readDataUrl(file.type ? file : new Blob([file], { type: type }));
+    } else {
+      data = await convertImage(file);
+    }
+    if (!imageSource(data)) throw new Error("Could not read " + file.name + ".");
+    return { name: file.name || "Image", data: data };
+  }
+
+  var TEXT_EXTENSIONS = "txt text md markdown json csv tsv xml yaml yml toml ini cfg conf log html htm css js mjs cjs ts mts cts jsx tsx svelte py java kt kts c cc cpp cxx h hpp rs go sh bash ps1 bat sql rtf rst".split(" ");
+
+  async function readUploadFile(file) {
+    var ext = file.name.indexOf(".") >= 0 ? file.name.split(".").pop().toLowerCase() : "";
+    var mime = (file.type || "").toLowerCase();
+    if (ext === "pdf" || mime === "application/pdf") {
+      return await readPdfUpload(file);
+    }
+    if (ext === "doc" || ext === "docx" ||
+        !(TEXT_EXTENSIONS.indexOf(ext) >= 0 || mime.indexOf("text/") === 0 || mime === "application/json" || mime === "application/xml")) {
+      throw new Error(file.name + " is not a supported file. Attach a text file, an image, or a PDF.");
+    }
+    if (file.size > 2 * 1024 * 1024) throw new Error(file.name + " is too large. Text files can be up to 2 MB.");
+    var buf = await file.arrayBuffer();
+    var bytes = new Uint8Array(buf);
+    for (var i = 0; i < Math.min(bytes.length, 8000); i++) {
+      if (bytes[i] === 0) throw new Error(file.name + " is not a text file.");
+    }
+    var text = new TextDecoder("utf-8").decode(bytes).replace(/^\uFEFF/, "").trim();
+    if (!text) throw new Error(file.name + " is empty.");
+    return { name: file.name, text: text };
+  }
+
+  var pdfLibrary = null;
+  async function readPdfUpload(file) {
+    if (file.size > 20 * 1024 * 1024) throw new Error(file.name + " is too large. PDF files can be up to 20 MB.");
+    try {
+      if (!pdfLibrary) {
+        pdfLibrary = (async function () {
+          var res = await fetch("/remote-pdf.json", { cache: "no-cache" });
+          if (!res.ok) throw new Error("PDF reader unavailable");
+          var manifest = await res.json();
+          var valid = function (p) { return typeof p === "string" && /^\/assets\/[A-Za-z0-9._-]+\.m?js$/.test(p); };
+          if (!valid(manifest.library) || !valid(manifest.worker)) throw new Error("PDF reader unavailable");
+          var lib = await import(manifest.library);
+          lib.GlobalWorkerOptions.workerSrc = manifest.worker;
+          return lib;
+        })().catch(function (e) { pdfLibrary = null; throw e; });
+      }
+      var lib = await pdfLibrary;
+      var task = lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false });
+      try {
+        var pdf = await task.promise;
+        var pages = [];
+        var length = 0;
+        for (var i = 1; i <= pdf.numPages && length <= 48000; i++) {
+          var page = await pdf.getPage(i);
+          var content = await page.getTextContent();
+          var text = content.items.map(function (it) {
+            return typeof it.str === "string" ? it.str + (it.hasEOL ? "\n" : " ") : "";
+          }).join("").trim();
+          if (text) {
+            pages.push("--- Page " + i + " ---\n" + text);
+            length += text.length;
+          }
+          page.cleanup();
+        }
+        if (pages.length) return { name: file.name, text: pages.join("\n\n") };
+        if (!(state.info && state.info.model && state.info.model.vision)) {
+          throw new Error("This PDF has no text, and the loaded model cannot read images.");
+        }
+        var images = [];
+        for (var j = 1; j <= Math.min(pdf.numPages, 4); j++) {
+          var pg = await pdf.getPage(j);
+          var viewport = pg.getViewport({ scale: 1.5 });
+          var canvas = document.createElement("canvas");
+          canvas.width = Math.ceil(viewport.width);
+          canvas.height = Math.ceil(viewport.height);
+          await pg.render({ canvas: canvas, canvasContext: canvas.getContext("2d"), viewport: viewport }).promise;
+          images.push(canvas.toDataURL("image/jpeg", 0.85));
+          pg.cleanup();
+        }
+        if (!images.length) throw new Error(file.name + " is empty.");
+        return { name: file.name, images: images };
+      } finally {
+        await task.destroy();
+      }
+    } catch (e) {
+      throw new Error("Could not read " + file.name + ": " + (e.message || "PDF reader unavailable"));
+    }
+  }
+
+  function queueUploads(files, asImages) {
+    var list = Array.prototype.slice.call(files || []);
+    var session = sessionEpoch;
+    attachmentError = "";
+    attachmentReading++;
+    renderComposer();
+    attachmentQueue = attachmentQueue.then(async function () {
+      try {
+        for (var i = 0; i < list.length; i++) {
+          if (session !== sessionEpoch || !state.signedIn) break;
+          var f = list[i];
+          try {
+            var isImage = asImages || (f.type && f.type.indexOf("image/") === 0);
+            if (isImage) {
+              if (pendingImages.length >= 8) throw new Error("At most 8 images can be sent in one message.");
+              var im = await readUploadImage(f);
+              if (session !== sessionEpoch || !state.signedIn) break;
+              var total = pendingImages.reduce(function (n, a) { return n + a.data.length; }, 0);
+              if (total + im.data.length > 60 * 1024 * 1024) throw new Error("These images are too large to send together.");
+              pendingImages.push(im);
+            } else {
+              if (pendingFiles.length >= 8) throw new Error("At most 8 files can be sent in one message.");
+              var doc = await readUploadFile(f);
+              if (session !== sessionEpoch || !state.signedIn) break;
+              if (doc.images) {
+                if (pendingImages.length + doc.images.length > 8) throw new Error("At most 8 images can be sent in one message.");
+                doc.images.forEach(function (data) { pendingImages.push({ name: f.name, data: data }); });
+              } else pendingFiles.push(doc);
+            }
+          } catch (e) {
+            if (session === sessionEpoch && !attachmentError) attachmentError = e.message || "Could not read file.";
+          }
+          renderComposer();
+        }
+      } finally {
+        attachmentReading--;
+        renderComposer();
+      }
+    });
+  }
+
+  function attachedMessage(text) {
+    if (!pendingFiles.length) return text;
+    var blocks = pendingFiles.map(function (d) {
+      var body = d.text.length > 48000
+        ? d.text.slice(0, 48000) + "\n[...truncated after 48000 characters]"
+        : d.text;
+      return "[Attached file: " + d.name.replace(/[\r\n]/g, " ") + "]\n" + body + "\n[/Attached file]";
+    });
+    return blocks.join("\n\n") + (text ? "\n\n" + text : "");
+  }
+
+  function resetAttachments() {
+    pendingImages = [];
+    pendingFiles = [];
+    attachmentError = "";
+    imagineMode = false;
+    closePlusMenu();
+    renderAttachments();
+  }
+
+  function resetImageSession() {
+    sessionEpoch++;
+    clearImageCache();
+    imageConversation = null;
+    chatImages = [];
+    chatImagesSeq++;
+    imagining = false;
+    resetAttachments();
+    dom.transcript.innerHTML = "";
+  }
+
+  async function createRemoteConversation(text) {
+    var tagged = formatTaggedTitle(state.profile, text);
+    var body = { title: tagged || defaultTitleFor(text) };
+    var sys = applyProfileToSystemPrompt("", state.profile);
+    if (sys) body.system = sys;
+    var created = await apiRequest("POST", "/api/conversations", body);
+    return normalizeSummary(created);
+  }
+
+  async function generateImagine(prompt) {
+    if (!prompt) {
+      state.error = "Describe the image to generate.";
+      state.errorCode = "";
+      renderTranscript();
+      return;
+    }
+    var savedDraft = dom.promptInput.value;
+    var session = sessionEpoch;
+    var originalId = state.openConv ? state.openConv.id : null;
+    imagining = true;
+    state.sending = true;
+    state.error = "";
+    state.errorCode = "";
+    state.followTail = true;
+    dom.promptInput.value = "";
+    autoResizeComposer();
+    renderComposer();
+    renderTranscript();
+    try {
+      var id = originalId;
+      if (!id) {
+        var summary = await createRemoteConversation(prompt);
+        if (session !== sessionEpoch) return;
+        upsertSummary(summary);
+        id = summary.id;
+        if (!state.openConv) {
+          state.openConv = summary;
+          state.items = [];
+        }
+        renderHeader();
+        renderDrawer();
+      }
+      var items = state.openConv && state.openConv.id === id ? state.items : [];
+      var after = items.length ? items[items.length - 1].id : "";
+      var body = { conversation: id, prompt: prompt, after: after };
+      var result = await apiRequest("POST", "/api/generated-images/imagine", body);
+      if (session !== sessionEpoch) return;
+      if (!result || !result.ok || !safeImageName(result.file)) {
+        throw new Error((result && result.message) || "Could not generate image.");
+      }
+      imagineMode = false;
+      syncImageConversation();
+      if (state.openConv && state.openConv.id === id) {
+        chatImagesSeq++;
+        if (!chatImages.some(function (im) { return im.id === result.id; })) {
+          chatImages.push({ id: result.id, file: result.file, prompt: prompt, after: result.after || "" });
+        }
+        loadChatImages();
+      }
+    } catch (err) {
+      if (session !== sessionEpoch || (err && err.handled)) return;
+      if (!dom.promptInput.value) dom.promptInput.value = savedDraft;
+      autoResizeComposer();
+      state.error = (err && err.message) || "Could not generate image.";
+      state.errorCode = (err && err.code) || "";
+    } finally {
+      if (session === sessionEpoch) {
+        imagining = false;
+        state.sending = false;
+        renderHeader();
+        renderTranscript();
+        renderComposer();
+        if (state.followTail) scrollToBottom();
+      }
+    }
+  }
+
   /* ---- conversation / item reducers ---- */
 
   function normalizeSummary(o) {
@@ -1836,7 +2495,12 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
       text: o && typeof o.text === "string" ? o.text : "",
       reasoning: o && typeof o.reasoning === "string" ? o.reasoning : "",
       streaming: !!(o && o.streaming),
-      level: o && typeof o.level === "string" ? o.level : ""
+      level: o && typeof o.level === "string" ? o.level : "",
+      tool: o && typeof o.tool === "string" ? o.tool : "",
+      state: o && typeof o.state === "string" ? o.state : "",
+      result: o && typeof o.result === "string" ? o.result : "",
+      imagePrompt: o && o.args && typeof o.args.prompt === "string" ? o.args.prompt : "",
+      images: o && Array.isArray(o.images) ? o.images : []
     };
   }
 
@@ -2062,8 +2726,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
     var running = isRunning();
     dom.stopBtn.classList.toggle("hidden", !running);
     dom.sendBtn.classList.toggle("hidden", running);
-    var hasText = dom.promptInput.value.trim().length > 0;
-    dom.sendBtn.disabled = !hasText || state.sending || !state.serverUp;
+    var hasText = dom.promptInput.value.trim().length > 0 || hasAttachments();
+    dom.sendBtn.disabled = !hasText || state.sending || !state.serverUp || attachmentReading > 0;
+    plusBtn.disabled = state.sending || running || !state.serverUp;
+    renderAttachments();
   }
 
   function isNearBottom() {
@@ -2084,32 +2750,63 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
     var frag = document.createDocumentFragment();
     var renderedAny = false;
 
+    syncImageConversation();
+    var known = Object.create(null);
+    state.items.forEach(function (it) { known[it.id] = true; });
+    var addSavedImages = function (after) {
+      chatImages.forEach(function (im) {
+        var place = im.after && known[im.after] ? im.after : "";
+        if (place === after) {
+          renderedAny = true;
+          frag.appendChild(imageFigure(generatedPath(im.file), typeof im.prompt === "string" ? im.prompt : ""));
+        }
+      });
+    };
+    addSavedImages("");
+
     for (var i = 0; i < state.items.length; i++) {
       var item = state.items[i];
+      var attached = itemImages(item);
       if (item.kind === "user") {
         renderedAny = true;
         var urow = document.createElement("div");
         urow.className = "msg-user-row";
         var ub = document.createElement("div");
         ub.className = "msg-user";
-        ub.textContent = item.text || "";
+        renderUserText(ub, item.text || "");
+        attached.forEach(function (src) { ub.appendChild(makeImage(src, "Attached image")); });
         urow.appendChild(ub);
         frag.appendChild(urow);
       } else if (item.kind === "assistant") {
-        if (!item.text && !(item.reasoning && item.reasoning.trim()) && !item.streaming) continue;
-        renderedAny = true;
-        frag.appendChild(buildAssistantCard(item));
+        if (item.text || (item.reasoning && item.reasoning.trim()) || item.streaming || attached.length) {
+          renderedAny = true;
+          var card = buildAssistantCard(item);
+          attached.forEach(function (src) { card.appendChild(imageFigure(src, "")); });
+          frag.appendChild(card);
+        }
       } else if (item.kind === "notice") {
         renderedAny = true;
         var nr = document.createElement("div");
         nr.className = "notice-row" + (item.level === "error" ? " err" : (item.level === "warn" ? " warn" : ""));
         nr.textContent = item.text || "";
         frag.appendChild(nr);
+      } else if (attached.length) {
+        renderedAny = true;
+        attached.forEach(function (src) { frag.appendChild(imageFigure(src, item.imagePrompt || "")); });
       }
+      if (item.id) addSavedImages(item.id);
+    }
+
+    if (imagining) {
+      renderedAny = true;
+      var generating = document.createElement("div");
+      generating.className = "notice-row";
+      generating.textContent = "Generating image…";
+      frag.appendChild(generating);
     }
 
     var lastItem = state.items.length ? state.items[state.items.length - 1] : null;
-    var waitingForFirstToken = (isRunning() && (!lastItem || lastItem.kind !== "assistant" || (!lastItem.text && !lastItem.reasoning))) || state.sending;
+    var waitingForFirstToken = !imagining && ((isRunning() && (!lastItem || lastItem.kind !== "assistant" || (!lastItem.text && !lastItem.reasoning))) || state.sending);
     if (waitingForFirstToken) {
       renderedAny = true;
       frag.appendChild(buildWorkingRow());
@@ -2185,6 +2882,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
       body.className = "msg-body";
       var rendered = renderMarkdown(item.text);
       body.innerHTML = rendered.html + (item.streaming ? '<span class="stream-cursor" aria-hidden="true"></span>' : "");
+      hydrateMarkdownImages(body);
       var copyBtns = body.querySelectorAll("[data-copy-code]");
       for (var k = 0; k < copyBtns.length; k++) {
         (function (btn) {
@@ -2305,6 +3003,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   }
 
   function closeAllModals() {
+    closeImageViewer();
+    closePlusMenu();
     dom.profileModal.classList.add("hidden");
     dom.memoriesModal.classList.add("hidden");
     dom.deleteModal.classList.add("hidden");
@@ -2561,6 +3261,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
       renderDrawer();
       renderTranscript();
       renderComposer();
+      loadChatImages();
     } catch (err) {
       if (err && err.handled) return;
       if (err && err.status === 0) {
@@ -2573,7 +3274,18 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 
   async function sendMessage() {
     var text = dom.promptInput.value.trim();
-    if (!text || state.sending || isRunning() || !state.serverUp) return;
+    if ((!text && !hasAttachments()) || state.sending || isRunning() || !state.serverUp || attachmentReading > 0) return;
+    closePlusMenu();
+    var command = /^\/imagine(?:\s+([\s\S]*))?$/i.exec(text);
+    if (command || imagineMode) {
+      if (hasAttachments()) {
+        attachmentError = "Remove the attachments before generating an image, or send them as a message.";
+        renderComposer();
+        return;
+      }
+      await generateImagine(command ? (command[1] || "").trim() : text);
+      return;
+    }
     if (!modelReady()) {
       state.error = "No model is loaded on the Vocal MOE server.";
       state.errorCode = "no_model";
@@ -2582,6 +3294,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
     }
 
     var savedDraft = dom.promptInput.value;
+    var savedImages = pendingImages.slice();
+    var savedFiles = pendingFiles.slice();
+    var messageText = attachedMessage(text);
+    var session = sessionEpoch;
     dom.promptInput.value = "";
     autoResizeComposer();
     state.sending = true;
@@ -2593,26 +3309,31 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 
     try {
       if (!state.openConv) {
-        var tagged = formatTaggedTitle(state.profile, text);
-        var body = { title: tagged || defaultTitleFor(text) };
-        var sys = applyProfileToSystemPrompt("", state.profile);
-        if (sys) body.system = sys;
-        var created = await apiRequest("POST", "/api/conversations", body);
-        var summary = normalizeSummary(created);
+        var openingText = text || (savedFiles.length ? savedFiles[0].name : "Image");
+        var summary = await createRemoteConversation(openingText);
+        if (session !== sessionEpoch) return;
         state.openConv = summary;
         state.items = [];
         upsertSummary(summary);
         renderHeader();
         renderDrawer();
       }
-      var res = await apiRequest("POST", "/api/conversations/" + encodeURIComponent(state.openConv.id) + "/messages", { text: text });
-      if (res && res.item) upsertItem(res.item);
+      var targetId = state.openConv.id;
+      var payload = { text: messageText };
+      if (savedImages.length) payload.images = savedImages.map(function (a) { return a.data; });
+      var res = await apiRequest("POST", "/api/conversations/" + encodeURIComponent(targetId) + "/messages", payload);
+      if (session !== sessionEpoch) return;
+      if (res && res.item && state.openConv && state.openConv.id === targetId) upsertItem(res.item);
+      pendingImages = pendingImages.filter(function (a) { return savedImages.indexOf(a) === -1; });
+      pendingFiles = pendingFiles.filter(function (a) { return savedFiles.indexOf(a) === -1; });
+      attachmentError = "";
       state.sending = false;
       renderHeader();
       renderTranscript();
       renderComposer();
       scrollToBottom();
     } catch (err) {
+      if (session !== sessionEpoch) return;
       state.sending = false;
       if (err && err.handled) return;
       dom.promptInput.value = savedDraft;
@@ -2672,6 +3393,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
       if (!state.items.length) renderTranscript();
     } else if (eventName === "conversation") {
       upsertSummary(data);
+      if (state.openConv && data && String(data.id) === state.openConv.id) loadChatImages();
       renderHeader();
       renderDrawer();
       renderComposer();
@@ -2845,6 +3567,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
     state.error = "";
     state.errorCode = "";
     state.sending = false;
+    resetImageSession();
     dom.loginKey.value = "";
     closeDrawer();
     closeAllModals();
@@ -2987,6 +3710,53 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
     window.visualViewport.addEventListener("scroll", updateViewport);
   }
   window.addEventListener("resize", updateViewport);
+
+  plusBtn.addEventListener("click", function () {
+    var opening = plusMenu.classList.contains("hidden");
+    plusMenu.classList.toggle("hidden", !opening);
+    plusBtn.setAttribute("aria-expanded", opening ? "true" : "false");
+  });
+  el("upload-image-btn").addEventListener("click", function () {
+    closePlusMenu();
+    imageInput.click();
+  });
+  el("upload-file-btn").addEventListener("click", function () {
+    closePlusMenu();
+    fileInput.click();
+  });
+  el("imagine-btn").addEventListener("click", function () {
+    closePlusMenu();
+    imagineMode = true;
+    renderComposer();
+    dom.promptInput.focus();
+  });
+  imageInput.addEventListener("change", function () {
+    var files = Array.prototype.slice.call(imageInput.files || []);
+    imageInput.value = "";
+    queueUploads(files, true);
+  });
+  fileInput.addEventListener("change", function () {
+    var files = Array.prototype.slice.call(fileInput.files || []);
+    fileInput.value = "";
+    queueUploads(files, false);
+  });
+  document.addEventListener("click", function (ev) {
+    if (!plusMenu.contains(ev.target) && !plusBtn.contains(ev.target)) closePlusMenu();
+  });
+  el("image-viewer-close").addEventListener("click", closeImageViewer);
+  el("image-viewer").addEventListener("click", function (ev) {
+    if (ev.target === el("image-viewer")) closeImageViewer();
+  });
+  window.addEventListener("pagehide", function () {
+    clearImageCache();
+    imageConversation = null;
+  });
+  window.addEventListener("pageshow", function (ev) {
+    if (ev.persisted && state.signedIn) renderTranscript();
+  });
+  setInterval(function () {
+    if (state.signedIn && state.openConv && !document.hidden && !imagining) loadChatImages();
+  }, 5000);
 
   /* ---- boot ---- */
 

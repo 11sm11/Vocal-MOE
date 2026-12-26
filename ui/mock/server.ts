@@ -666,7 +666,7 @@ async function handle(req: Req, res: Res, next: () => void) {
 // The server's own policy for the UI's files (server/access.cpp), so a preview of the build shows
 // what the CSP would refuse. Not in dev mode, where Vite injects styles inline.
 const CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; " +
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; " +
   "media-src 'none'; object-src 'none'; frame-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /** The mock as a Vite plugin: it answers `/api/*` before the proxy would. */

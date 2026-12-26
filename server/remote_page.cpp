@@ -80,10 +80,10 @@ const std::vector<std::pair<std::string, std::string>> & remote_security_headers
         const std::string_view html = remote_page_html();
         const std::string style_hashes = collect_tag_hashes(html, "<style>", "</style>");
         const std::string script_hashes = collect_tag_hashes(html, "<script>", "</script>");
-        const std::string script_src = script_hashes.empty() ? "'none'" : script_hashes;
+        const std::string script_src = script_hashes.empty() ? "'none'" : script_hashes + " 'self'";
         const std::string style_src = style_hashes.empty() ? "'none'" : style_hashes;
         const std::string csp = "default-src 'none'; script-src " + script_src + "; style-src " + style_src +
-                                "; img-src 'self' data:; connect-src 'self'; manifest-src data:; "
+                                "; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; manifest-src data:; "
                                 "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
         return std::vector<std::pair<std::string, std::string>>{
             {"Content-Security-Policy", csp},

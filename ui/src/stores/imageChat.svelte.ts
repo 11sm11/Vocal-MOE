@@ -1,7 +1,7 @@
 // The chat's /imagine images (Windows app, desktop/image_gen.h): kept by the app with each
 // conversation, and shown in it after the item each follows. Held here, not among the server's
 // items, so the server's events never drop them.
-import { imageGen, latestImage, type ChatImage, type ImageReference } from '../lib/imageGen';
+import { imageGen, latestImage, webChatImages, type ChatImage, type ImageReference } from '../lib/imageGen';
 import { agent } from './agent.svelte';
 
 export interface ShownImage extends ChatImage {
@@ -36,6 +36,8 @@ class ImageChatStore {
   }
 
   private async read(id: string, file: string): Promise<void> {
+    // In a browser, GeneratedImage loads and releases the authenticated blob itself.
+    if (webChatImages()) return;
     try {
       const src = await imageGen.read(file);
       if (src) this.images = this.images.map((im) => (im.id === id ? { ...im, src } : im));

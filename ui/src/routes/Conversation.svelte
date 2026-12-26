@@ -8,7 +8,7 @@
   import Composer from '../components/chat/Composer.svelte';
   import MessageItem from '../components/chat/MessageItem.svelte';
   import GeneratedImage from '../components/chat/GeneratedImage.svelte';
-  import { imageGenAvailable } from '../lib/imageGen';
+  import { chatImagesAvailable } from '../lib/imageGen';
   import { imageChat, withImages } from '../stores/imageChat.svelte';
   import RunGroup from '../components/chat/RunGroup.svelte';
   import SystemPrompt from '../components/chat/SystemPrompt.svelte';
@@ -32,11 +32,11 @@
   let view = $derived(blocks(agent.items));
   // The /imagine images kept with this conversation, each after the item it follows.
   let rows = $derived(
-    imageGenAvailable() ? withImages(view, imageChat.conversation === agent.currentId ? imageChat.images : []) : view.map((block) => ({ kind: 'block' as const, block })),
+    chatImagesAvailable() ? withImages(view, imageChat.conversation === agent.currentId ? imageChat.images : []) : view.map((block) => ({ kind: 'block' as const, block })),
   );
   $effect(() => {
     const id = agent.currentId;
-    if (imageGenAvailable() && imageChat.conversation !== id) void imageChat.load(id);
+    if (chatImagesAvailable() && imageChat.conversation !== id) void imageChat.load(id);
   });
   let lastAssistant = $derived.by(() => {
     for (let i = agent.items.length - 1; i >= 0; i--) if (agent.items[i].kind === 'assistant') return agent.items[i].id;

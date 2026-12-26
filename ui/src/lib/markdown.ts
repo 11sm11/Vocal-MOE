@@ -3,6 +3,7 @@
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { escapeHtml, highlight } from './highlight';
+import { generatedImageFile } from './generatedImageCache';
 
 marked.setOptions({ gfm: true, breaks: true });
 
@@ -22,7 +23,8 @@ marked.use({
 // An image is fetched the moment an answer is shown, with no click: text that talks the model into
 // writing one can send what its URL carries to any host, or have the browser GET one of this
 // server's own endpoints. Only an image that carries its bytes inline (a data: URL) fetches nothing,
-// so that is the only kind kept; any other becomes its alt text.
+// so inline images are kept, along with this server's generated images, which are fetched with
+// the key; any other becomes its alt text.
 const INLINE_IMAGE = /^data:image\/(png|gif|jpeg|webp);/i;
 
 DOMPurify.addHook('afterSanitizeAttributes', (node) => {
@@ -31,8 +33,23 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
     node.setAttribute('target', '_blank');
     node.setAttribute('rel', 'noopener noreferrer');
   }
+  node.removeAttribute('data-generated-image');
   if (node.tagName === 'IMG' && !INLINE_IMAGE.test(node.getAttribute('src') ?? '')) {
+    const file = generatedImageFile(node.getAttribute('src') ?? '');
+    if (file) {
+      // Loaded after sanitising, with the key: the browser itself would send none.
+      node.removeAttribute('src');
+      node.setAttribute('data-generated-image', file);
+      return;
+    }
     node.replaceWith(node.ownerDocument.createTextNode(node.getAttribute('alt') ?? ''));
+  }
+  if (node.tagName === 'A') {
+    const file = generatedImageFile(node.getAttribute('href') ?? '');
+    if (file) {
+      node.removeAttribute('href');
+      node.setAttribute('data-generated-image', file);
+    }
   }
 });
 

@@ -1,11 +1,35 @@
 <script lang="ts">
   // An image made on this computer (/imagine, or the model's generate_image tool), shown in the chat.
+  import { acquireGeneratedImage } from '../../lib/generatedImageCache';
+  import { webChatImages } from '../../lib/imageGen';
+
   let { prompt = '', src, file = '' }: { prompt?: string; src?: string; file?: string } = $props();
+  let loaded = $state('');
+
+  $effect(() => {
+    const f = file;
+    loaded = '';
+    if (src || !f || !webChatImages()) return;
+    let active = true;
+    const image = acquireGeneratedImage(f);
+    image.promise.then(
+      (url) => {
+        if (active) loaded = url;
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+      image.release();
+    };
+  });
+
+  let shown = $derived(src || loaded);
 </script>
 
 <figure class="generated">
-  {#if src}
-    <img {src} alt={prompt || file} />
+  {#if shown}
+    <img src={shown} alt={prompt || file} />
   {/if}
   {#if prompt}<figcaption class="muted small">{prompt}</figcaption>{/if}
 </figure>

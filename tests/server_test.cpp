@@ -1889,7 +1889,7 @@ static void access_tests() {
             if (h.first == "Content-Security-Policy") return h.second;
         return std::string();
     }();
-    check(csp.find("img-src 'self' data:;") != std::string::npos &&
+    check(csp.find("img-src 'self' data: blob:;") != std::string::npos &&
               csp.find("frame-ancestors 'none'") != std::string::npos &&
               csp.find("script-src 'self' 'wasm-unsafe-eval' blob:;") != std::string::npos &&
               csp.find("worker-src 'self' blob:;") != std::string::npos &&

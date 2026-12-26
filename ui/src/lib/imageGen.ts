@@ -1,6 +1,7 @@
 // Local image generation in the Windows desktop app (desktop/image_gen.h): its settings and model
 // presets, the chat's /imagine command, and the images it keeps with a conversation.
 import { desktopBridge, desktopHas } from './desktop';
+import { request } from './api';
 
 export type ImagePresetId = 'flux2-klein-4b' | 'z-image-turbo' | 'custom';
 
@@ -64,6 +65,16 @@ export interface ChatImage {
 /** Whether this page runs in an app that has local image generation (the Windows app). */
 export const imageGenAvailable = (scope: unknown = globalThis): boolean => desktopHas('imageState', scope);
 
+/** A browser on the network: chat images come from the server's authenticated API. */
+export const webChatImages = (scope: unknown = globalThis): boolean => {
+  if (desktopBridge(scope)) return false;
+  const s = scope as { location?: { protocol?: string }; fetch?: unknown } | null;
+  return !!s && (s.location?.protocol === 'http:' || s.location?.protocol === 'https:') && typeof s.fetch === 'function';
+};
+
+/** Chat images in the Windows app or in a browser served by it. Settings stay desktop-only. */
+export const chatImagesAvailable = (scope: unknown = globalThis): boolean => imageGenAvailable(scope) || webChatImages(scope);
+
 async function call<T>(name: string, args: unknown[], scope: unknown): Promise<T> {
   const b = desktopBridge(scope) as unknown as Record<string, unknown> | null;
   const fn = b?.[name];
@@ -77,11 +88,16 @@ export const imageGen = {
   /** Generates an image and keeps it with the conversation, after the item it follows. With a
    *  [reference] ({referenceFile} or {referenceImage}), the image it names is edited instead (/edit). */
   remember: (prompt: string, conversation: string, after: string, reference?: ImageReference, scope: unknown = globalThis) =>
-    reference
+    webChatImages(scope)
+      ? request<ImageResult>('POST', 'api/generated-images/imagine', { conversation, prompt, after, ...(reference ?? {}) })
+      : reference
       ? call<ImageResult>('imageRemember', [prompt, conversation, after, reference], scope)
       : call<ImageResult>('imageRemember', [prompt, conversation, after], scope),
   read: (file: string, scope: unknown = globalThis) => call<string>('imageRead', [file], scope),
-  chat: (conversation: string, scope: unknown = globalThis) => call<ChatImage[]>('imageChat', [conversation], scope),
+  chat: (conversation: string, scope: unknown = globalThis) =>
+    webChatImages(scope)
+      ? request<ChatImage[]>('GET', 'api/generated-images/chat/' + encodeURIComponent(conversation), undefined, (v): v is ChatImage[] => Array.isArray(v))
+      : call<ChatImage[]>('imageChat', [conversation], scope),
 };
 
 /** The prompt of a chat message that is the /imagine command, or null when it is not one. */

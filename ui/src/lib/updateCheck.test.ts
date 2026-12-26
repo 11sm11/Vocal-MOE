@@ -23,9 +23,9 @@ describe('updateCheck', () => {
   });
 
   it('says newer only for a later Windows release', () => {
-    expect(DESKTOP_RELEASE).toBe('beta-1.41');
-    expect(isNewer('beta-1.42')).toBe(true);
-    expect(isNewer('beta-1.41')).toBe(false);
+    expect(DESKTOP_RELEASE).toBe('beta-1.42');
+    expect(isNewer('beta-1.43')).toBe(true);
+    expect(isNewer('beta-1.42')).toBe(false);
     expect(isNewer('beta-1.32')).toBe(false);
     expect(isNewer('beta-1.31')).toBe(false);
     expect(isNewer('beta-1.30')).toBe(false);

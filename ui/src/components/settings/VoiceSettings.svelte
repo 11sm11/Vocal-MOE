@@ -2,7 +2,6 @@
   // Settings -> Voice: Web Speech API text-to-speech spoken replies, voice selector,
   // speech rate (in tenths), and stop-speaking control.
   import Icon from '../Icon.svelte';
-  import Segmented from './Segmented.svelte';
   import {
     VOICE_RATE_MAX,
     VOICE_RATE_MIN,
@@ -11,11 +10,6 @@
     voice,
   } from '../../stores/voice.svelte';
   import { t } from '../../lib/text';
-
-  let toggleOptions = $derived([
-    { value: 'off', label: t('settings.voice.off') },
-    { value: 'on', label: t('settings.voice.on') },
-  ]);
 
   function stepRate(delta: number) {
     voice.setRate(voice.rate + delta);
@@ -29,15 +23,17 @@
     <p class="muted small">{t('settings.voice.unavailable')}</p>
   {:else}
     <div class="setting">
-      <div class="what">
+      <label class="what" for="spoken-replies">
         <span class="label">{t('settings.voice.spokenReplies')}</span>
         <span class="muted small">{t('settings.voice.spokenReplies.help')}</span>
-      </div>
-      <Segmented
-        label={t('settings.voice.spokenReplies')}
-        value={voice.ttsEnabled ? 'on' : 'off'}
-        options={toggleOptions}
-        onchange={(v: string) => voice.setTtsEnabled(v === 'on')}
+      </label>
+      <input
+        id="spoken-replies"
+        type="checkbox"
+        class="switch"
+        role="switch"
+        checked={voice.ttsEnabled}
+        onchange={(e) => voice.setTtsEnabled(e.currentTarget.checked)}
       />
     </div>
 

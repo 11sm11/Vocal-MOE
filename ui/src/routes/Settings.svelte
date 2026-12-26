@@ -55,7 +55,7 @@
     </div>
     <div class="panel" role="tabpanel" id="panel-{section}" aria-labelledby="tab-{section}">
       {#if section === 'general'}
-        {#if desktopState.present}<Network />{/if}
+        {#if desktopState.present}<Network showPort />{/if}
         <Appearance />
         {#if desktopState.present}<AppSettings />{/if}
         <VoiceSettings />
@@ -117,6 +117,11 @@
   }
   .panel :global(.section > h2) {
     margin-bottom: var(--s1);
+    font-size: 1.375rem;
+    font-weight: 650;
+  }
+  .panel :global(.section.network.with-port) {
+    margin-bottom: 0;
   }
   .panel :global(.section .setting:last-child) {
     padding-bottom: 0;

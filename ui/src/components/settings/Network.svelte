@@ -7,6 +7,8 @@
   import { copier } from '../../lib/clipboard';
   import { t } from '../../lib/text';
 
+  let { showPort = false }: { showPort?: boolean } = $props();
+
   let open = $state(false);
   let showKey = $state(false);
   let busy = $state(false);
@@ -50,11 +52,26 @@
     }
   }
 
+  let port = $state(String(desktopState.prefs.port ?? ''));
+  let portError = $state('');
+  let portSaved = $state(false);
+
+  async function savePort() {
+    const n = Number(port);
+    if (!Number.isInteger(n) || n < 1024 || n > 65535) {
+      portError = t('app.port.invalid');
+      return;
+    }
+    portError = '';
+    await desktopState.setPrefs({ port: n });
+    portSaved = true;
+  }
+
   // The text stays selectable on the page if a copy fails.
   const copy = copier((text, state) => (copied = state === 'ok' ? text : ''));
 </script>
 
-<details class="section network" bind:open>
+<details class="section network" class:with-port={showPort} bind:open>
   <summary>
     <span class="title">{t('network.title')}</span>
     <span class="status" class:warn={on && addresses.length === 0} class:on={on && addresses.length > 0}>{status}</span>
@@ -112,10 +129,55 @@
   {/if}
 </details>
 
+{#if showPort}
+  <section class="section network-port">
+    <div class="setting">
+      <label class="what" for="port">
+        <span class="label">{t('app.port')}</span>
+        <span class="muted small">{t('app.port.help')}</span>
+      </label>
+      <form
+        class="row port-form"
+        onsubmit={(e) => {
+          e.preventDefault();
+          savePort();
+        }}
+      >
+        <input id="port" type="number" min="1024" max="65535" class="port figure" bind:value={port} />
+        <button type="submit">{t('action.apply')}</button>
+      </form>
+    </div>
+    {#if portError}<p class="err small" role="alert">{portError}</p>{/if}
+    {#if portSaved}<p class="muted small" role="status">{t('app.port.saved')}</p>{/if}
+  </section>
+{/if}
+
 <style>
   .network {
     border-bottom: var(--edge) solid var(--line);
     padding-bottom: var(--s3);
+  }
+  .network.with-port {
+    border-bottom: none;
+    padding-bottom: 0;
+    margin-bottom: 0;
+  }
+  .network-port {
+    border-bottom: var(--edge) solid var(--line);
+    padding-bottom: var(--s3);
+  }
+  .network-port .setting {
+    border-top: none;
+  }
+  .port-form {
+    flex-wrap: nowrap;
+    margin-bottom: 0;
+  }
+  .port {
+    width: 7rem;
+  }
+  .err {
+    color: var(--err);
   }
   summary {
     cursor: pointer;
@@ -126,7 +188,7 @@
     gap: var(--s1) var(--s3);
   }
   .title {
-    font-size: var(--fs-lg);
+    font-size: 1.375rem;
     font-weight: 650;
   }
   .status {

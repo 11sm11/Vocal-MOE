@@ -5,7 +5,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0"></a>
   <img src="https://img.shields.io/badge/Android-10%2B%20·%20arm64-3ddc84" alt="Android 10+, arm64">
-  <img src="https://img.shields.io/badge/status-beta%201.23-orange" alt="Beta">
+  <img src="https://img.shields.io/badge/status-beta%201.40-orange" alt="Beta">
   <a href="https://github.com/Helldez/BigMoeOnEdge"><img src="https://img.shields.io/badge/fork%20of-BigMoeOnEdge-555" alt="Fork of BigMoeOnEdge"></a>
 </p>
 
@@ -26,9 +26,9 @@ searches the web and calls its tools; offline, the model and everything it knows
 the phone alone.
 
 <p align="center">
-  <a href="https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.29/vocal-moe-beta-1.29.apk"><img src="https://img.shields.io/badge/Download-latest%20APK-2ea44f?style=for-the-badge&logo=android&logoColor=white" height="44" alt="Download latest APK"></a>
+  <a href="https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.40/vocal-moe-beta-1.40.apk"><img src="https://img.shields.io/badge/Download-latest%20APK-2ea44f?style=for-the-badge&logo=android&logoColor=white" height="44" alt="Download latest APK"></a>
   <br>
-  <sub>Android 10+ · arm64 · <a href="https://github.com/11sm11/Vocal-MOE/releases/tag/beta-1.29">release notes</a></sub>
+  <sub>Android 10+ · arm64 · <a href="https://github.com/11sm11/Vocal-MOE/releases/tag/beta-1.40">release notes</a></sub>
 </p>
 
 > **Vocal MOE is a fork of [DarkProof Intelligence](https://github.com/actudoran8-source/DarkProof-Intelligence),
@@ -42,9 +42,9 @@ the phone alone.
 Vocal MOE adds voice to DarkProof Intelligence: talk to the AI and hear it answer, all from the chat screen.
 
 <p align="center">
-  <a href="https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.29/vocal-moe-beta-1.29.apk"><img src="https://img.shields.io/badge/Download-Voice%20APK-2ea44f?style=for-the-badge&logo=android&logoColor=white" height="44" alt="Download the Voice APK"></a>
+  <a href="https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.40/vocal-moe-beta-1.40.apk"><img src="https://img.shields.io/badge/Download-Voice%20APK-2ea44f?style=for-the-badge&logo=android&logoColor=white" height="44" alt="Download the Voice APK"></a>
   <br>
-  <sub>Pre-release · beta 1.29 · <a href="https://github.com/11sm11/Vocal-MOE/releases/tag/beta-1.29">release notes</a></sub>
+  <sub>Pre-release · beta 1.40 · <a href="https://github.com/11sm11/Vocal-MOE/releases/tag/beta-1.40">release notes</a></sub>
 </p>
 
 - **Read-aloud replies.** Tap the speaker to hear any answer spoken.
@@ -52,8 +52,10 @@ Vocal MOE adds voice to DarkProof Intelligence: talk to the AI and hear it answe
 - **Hands-free call mode.** Tap the handset next to the mic to take turns with the AI. A short beep
   tells you when it's your turn to talk, and another tells you it heard you, so you never talk over
   each other. The chat text still shows as usual, so you can read along.
-- **Choose your engines.** In Settings, under *Input/Output Audio*, pick SherpaTTS or Google Speech
-  for the voice, and Android's default recognizer or Whisper for the mic.
+- **Choose your engines.** In Settings, under *Input/Output Audio*, pick the voice: SherpaTTS,
+  Google Speech, NeuVoice when it is installed, the phone's System default, or another installed
+  Android TTS engine, and try it with **Test voice**. For the mic, pick Android's default
+  recognizer, Whisper, or VoxNexus.
 - **Fully private if you want it.** Google's engines may send your voice to Google. Pick
   [SherpaTTS](https://github.com/woheller69/ttsEngine) for output and
   [Whisper](https://github.com/woheller69/whisperIME) for input, and your voice never leaves the phone.
@@ -61,6 +63,151 @@ Vocal MOE adds voice to DarkProof Intelligence: talk to the AI and hear it answe
 This APK is a debug build, so Android will warn that it comes from an unknown source when you install it.
 To build it yourself, fork this repo, enable Actions, and run the **ci** workflow; the APK appears
 under the run's Artifacts. Details of the changes are in [DARKPROOF.md](DARKPROOF.md).
+
+## What's new in beta 1.40
+
+- **Household and per-chatter memories (beta 1.40):** a **Memories** button directly below
+  "Chatting as Name" opens a simple edit-and-save dialog, like the System prompt editor, with a box
+  for the active chatter's memories and a box for **Household (family facts)**. Both are stored on
+  the desktop server in `chatter_memories.json`, next to `system_prompts.json`, and are read and
+  saved through `GET`/`PUT /api/memories`, so every device chatting with the same server shares
+  them. That includes Vocal MOE Remote and a remote browser. On every turn the server adds the
+  Household facts and only the active chatter's own memories to the system prompt. Memories change
+  only when someone edits them; the model does not write them. Each memory is capped at 4,000
+  characters. The standalone Android APK is `beta 1.40` (`versionCode 125`).
+
+## What's new in beta 1.39
+
+- **Phone portrait layout (beta 1.39):** on the remote web page viewed on a phone, the composer's
+  **+** menu moves to the far left on screens 640px wide and below, and its width is capped to the
+  screen, so the menu is no longer cut off. Long titles in the Preview drawer header are shortened
+  with an ellipsis, and the drawer and its phone overlay are capped to the screen width, so Refresh,
+  Open in new tab, Full screen and Close stay reachable in portrait. On screens 899px wide and
+  below, the conversation header wraps onto a second line so **Preview the latest file** stays on
+  screen and tappable.
+
+## What's new in beta 1.38
+
+- **Preview drawer (beta 1.38):** the right-side Preview pane slides in from the right. It works in
+  the desktop app and in a browser, including a phone browser, where it opens over the chat.
+- **Run in Preview (beta 1.38):** HTML, HTM and SVG code blocks in chat, and unlabelled blocks that
+  start with `<!DOCTYPE html`, `<html` or `<svg`, get a triangle **▶ Run in Preview** button next
+  to Copy. It runs the snippet live in the Preview drawer, even when no workspace folder is attached.
+- **`open_preview` (beta 1.38):** the model can open an HTML page (`.html`, `.htm`) or an image
+  (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`, `.bmp`) from the chat's workspace folder in
+  the Preview drawer. When it finishes during a live reply, the drawer opens by itself; opening an
+  older conversation does not pop it open. The tool card has an **Open in Preview** button.
+  **Open in new tab** works remotely too, and images get a **Download** button. Workspace previews
+  stay inside the workspace folder, and previewed pages run in a sandboxed frame.
+
+## What's new in beta 1.37
+
+- **Noise gate and structural anchors (beta 1.37):** when a document is indexed in the Document
+  Library, chunks that are mostly junk (lockfile hashes, base64 blobs, hex dumps, minified
+  JavaScript or CSS) are skipped before embedding, so they no longer slow indexing or clutter
+  search results. Plain-text and PDF chunks get a short `Context:` line with the nearest section
+  heading, or with a definition that a chunk boundary splits. On the server, large pastes, attached
+  text and PDF files, and workspace `read_file` output over 8 KB that contain long noisy blocks are
+  compacted the same way: the noisy blocks are dropped, the clean text stays, and a note says how
+  many noisy blocks were dropped.
+- **Android (beta 1.37):** the first Android release since beta 1.29. It includes the BigMoe Engine
+  0.59.0 update and the noise gate, and restores a missing import that stopped the Android app
+  from compiling.
+
+## What's new in beta 1.36
+
+- **Startup crash fixed (beta 1.36, Windows):** beta 1.35 could restart in a loop when a
+  conversation opened, because the Tools and generated-image routes were set up before their data.
+  Those routes now read their data when a request arrives. The default model is also not loaded
+  again at startup when the last load ended the engine.
+
+## What's new in beta 1.35
+
+- **BigMoe Engine 0.59.0 (beta 1.35, Windows):** the engine is updated from 0.57.0 to 0.59.0,
+  including llama.cpp `76559a2`. It brings fixed `--auto` memory planning, LoRA adapters,
+  automatic vision-projector pairing, models already in the local Hugging Face cache, an
+  **Unload** button in the model bar, recent runs that can be loaded again, an explanation when a
+  model does not load, and reuse of the context already held on text completions.
+
+## What's new in beta 1.34
+
+- **Windows speech (beta 1.34, Windows):** spoken replies use Windows SAPI 5 voices, so
+  **Settings → General → Voice** lists every installed SAPI 5 voice, including NeuVoice.
+  **System default** uses the Windows SAPI 5 default voice.
+- **Default model (beta 1.34, Windows):** Settings → General → App has a **Default model** selector
+  and a **Load at startup** switch, which loads that model once when the app opens unless a model
+  is already loaded.
+
+## What's new in beta 1.33
+
+- **About and Settings (beta 1.33, Windows):** About shows the BigMoe Engine and Vocal MOE versions,
+  with **Check for updates** below them, and links to NeuVoice for Windows and Android under the
+  companion apps. Settings has a new **Tools** tab for Tools and Image Generation. The tabs are
+  General, Tools, Providers, Graphics, Engine and Metrics.
+
+## What's new in beta 1.32
+
+- **Generated images with the chat password (beta 1.32, Windows):** Vocal MOE Remote can show
+  images made on the PC, and send `/imagine`, when it connects with the chat password instead of
+  the admin API key.
+
+## What's new in beta 1.31
+
+- **Images on Vocal MOE Remote (beta 1.31, Windows):** images made with local image generation
+  (the model's `generate_image` tool, or `/imagine`) are shown in the conversation on the phone,
+  and `/imagine` can be sent from the phone.
+- **/edit (beta 1.31, Windows):** `/edit <instructions>` edits an image. If an image is attached,
+  that image is edited; otherwise the latest image made in the chat is edited.
+
+## What's new in beta 1.30
+
+- **Local image generation (beta 1.30, Windows):** Image Generation runs stable-diffusion.cpp on
+  the PC, with presets for FLUX.2 [klein] 4B and Z-Image-Turbo, or a custom model. Ask in chat and
+  the model can use the `generate_image` tool, or type `/imagine <prompt>` to generate directly.
+  Images show in the conversation.
+- **Check for updates (beta 1.30, Windows):** a button asks GitHub for the newest Vocal MOE release
+  that has a Windows installer and says whether this build is up to date. Nothing checks in the
+  background. From beta 1.33 this button is on About.
+
+## What's new in beta 1.29
+
+- **Listening floor and Silence after (beta 1.29, Android):** Settings > Input/Output Audio has
+  **Listening floor** (default 5 s, 0 to 30 s) and **Silence after** (default 5 s, 1 to 15 s), for
+  every speech-to-text engine. With the defaults, VoxNexus ends a listen at the earliest after
+  10 seconds.
+
+## What's new in beta 1.28
+
+- **VoxNexus listening time (beta 1.28, Android):** VoxNexus never ends a listen during the first
+  5 seconds, instead of the first 10. After that, it finishes once it hears 5 seconds of silence.
+
+## What's new in beta 1.27
+
+- **VoxNexus listening time (beta 1.27, Android):** VoxNexus never ends a listen during the first
+  10 seconds, and after that finishes once it hears 5 seconds of silence, so pauses between
+  sentences no longer cut you off. Text from earlier sentences is kept across pauses.
+- **Bluetooth headset mic (beta 1.27, Android):** when **Use Bluetooth headset mic** is on and a
+  headset is connected, VoxNexus records from the headset's microphone.
+
+## What's new in beta 1.26
+
+- **VoxNexus voice input (beta 1.26, Android):** under Settings › Input/Output Audio › Voice input,
+  choose Android default, Whisper, or **VoxNexus**. The English VoxNexus model is not bundled: get
+  it with **Download** or **Import .zip**. Once it is on the phone, VoxNexus recognition works
+  offline.
+
+## What's new in beta 1.25
+
+- **Saved system prompts (beta 1.25, Android):** the System prompt dialog can name and save
+  presets (personalities), load one, and delete one. The active system prompt is remembered across
+  restarts and applies to new conversations.
+
+## What's new in beta 1.24
+
+- **TTS engine picker (beta 1.24, Android):** Settings > Input/Output Audio > Voice output lists
+  SherpaTTS (the default), Google Speech, NeuVoice when it is installed, the phone's System
+  default, and any other installed Android TTS engine. **Test voice** speaks a short sample with
+  the selected engine. If the picked engine is missing, Vocal MOE falls back to SherpaTTS.
 
 ## What's new in beta 1.23
 
@@ -283,9 +430,9 @@ Every one of those calls appears as a card in the chat that you can open.
 
 > Vocal MOE is in **beta** and not on Google Play yet (closed testing comes first).
 
-**Download:** get [`vocal-moe-beta-1.29.apk`](https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.29/vocal-moe-beta-1.29.apk)
-from the [latest release](https://github.com/11sm11/Vocal-MOE/releases/tag/beta-1.29).
-For Windows, get [`Vocal-MOE-beta-1.23-windows-x86_64-setup.exe`](https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.23/Vocal-MOE-beta-1.23-windows-x86_64-setup.exe).
+**Download:** get [`vocal-moe-beta-1.40.apk`](https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.40/vocal-moe-beta-1.40.apk)
+from the [latest release](https://github.com/11sm11/Vocal-MOE/releases/tag/beta-1.40).
+For Windows, get [`Vocal-MOE-beta-1.40-windows-x86_64-setup.exe`](https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.40/Vocal-MOE-beta-1.40-windows-x86_64-setup.exe).
 Open the APK on the phone and allow installing from your browser or file manager when Android asks.
 Later releases install over it and keep your models and chats. Vocal MOE has its own app id, so it
 installs beside an earlier DarkProof Intelligence build instead of replacing it.

@@ -72,6 +72,19 @@ set_source_files_properties(${BMOE_MONOCYPHER_SOURCES} PROPERTIES LANGUAGE CXX)
 add_library(bmoe_monocypher STATIC ${BMOE_MONOCYPHER_SOURCES})
 target_include_directories(bmoe_monocypher SYSTEM PUBLIC ${CMAKE_SOURCE_DIR}/third_party/monocypher)
 
+# Embed server/remote.html as a C++ byte array (no string literal length limits on MSVC).
+set(BMOE_REMOTE_PAGE_CPP "${CMAKE_CURRENT_BINARY_DIR}/remote_page_data.cpp")
+add_custom_command(
+    OUTPUT "${BMOE_REMOTE_PAGE_CPP}"
+    COMMAND ${CMAKE_COMMAND}
+            -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/remote.html
+            -DOUTPUT=${BMOE_REMOTE_PAGE_CPP}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/embed_remote.cmake
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/remote.html"
+            "${CMAKE_CURRENT_SOURCE_DIR}/embed_remote.cmake"
+    COMMENT "Embedding server/remote.html"
+    VERBATIM)
+
 # The server's own policy, with no HTTP, no session and no platform code, so tests/ can drive it:
 # the chat protocol, the line turns wait in, the layered settings, the event fan-out, the JSON
 # edges and the plan as a person reads it (plan_view).
@@ -131,6 +144,8 @@ add_library(bmoe_server_core STATIC
     log_file.cpp
     run_log.cpp
     load_notice.cpp
+    remote_page.cpp
+    "${BMOE_REMOTE_PAGE_CPP}"
 )
 # The platform's calendar time (platform.h) for the schedule and the backups' stamps.
 target_link_libraries(bmoe_server_core PUBLIC bmoe_core PRIVATE bmoe_monocypher bmoe_server_platform)

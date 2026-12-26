@@ -22,6 +22,10 @@ bool is_api_path(const std::string & path) {
     return false;
 }
 
+bool is_remote_page_path(const std::string & path) {
+    return path == "/remote" || path == "/remote/";
+}
+
 // The port goes: after the bracket for a bracketed IPv6 literal, after the colon when there is
 // one. A bare IPv6 literal ("::1", as --host takes it) has several colons and no port.
 static std::string without_port(const std::string & host) {

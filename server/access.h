@@ -49,6 +49,9 @@ struct AccessDecision {
 // Everything else is the UI's static files.
 bool is_api_path(const std::string & path);
 
+// The self-contained mobile chat page: strictly /remote and /remote/, never /remote/...
+bool is_remote_page_path(const std::string & path);
+
 // "127.0.0.1", "localhost", "::1" and "[::1]", with or without a port.
 bool is_loopback_host(const std::string & host);
 

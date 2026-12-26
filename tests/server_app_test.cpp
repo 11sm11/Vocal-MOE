@@ -1036,6 +1036,26 @@ int main() {
              "PUT");
     }
 
+    // Embedded /remote mobile chat page served at GET /remote and GET /remote/, never /remote/...
+    {
+        for (const char * p : {"/remote", "/remote/"}) {
+            const httplib::Result r = cli.Get(p);
+            const std::string ct = r ? r->get_header_value("Content-Type") : "";
+            const std::string cc = r ? r->get_header_value("Cache-Control") : "";
+            const std::string csp = r ? r->get_header_value("Content-Security-Policy") : "";
+            check(r && r->status == 200 && ct.find("text/html") != std::string::npos && cc == "no-cache" &&
+                      csp.find("sha256-") != std::string::npos && csp.find("unsafe-inline") == std::string::npos &&
+                      r->body.find("Vocal MOE Remote") != std::string::npos &&
+                      r->body.find("vocalmoe_remote_key") != std::string::npos,
+                  std::string("GET ") + p + " returns 200 text/html with no-cache, SHA-256 CSP, and app markup");
+        }
+        const httplib::Result sub = cli.Get("/remote/other");
+        const std::string sub_csp = sub ? sub->get_header_value("Content-Security-Policy") : "";
+        check(sub && sub->status == 404 && sub_csp.find("script-src 'self'") != std::string::npos &&
+                  sub_csp.find("sha256-") == std::string::npos,
+              "GET /remote/other returns 404 with the default strict CSP");
+    }
+
     const bool listening = stop_future.wait_for(k_ceiling) == std::future_status::ready;
     check(listening, "the server is listening");
     if (!listening) {

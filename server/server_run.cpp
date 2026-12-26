@@ -20,6 +20,7 @@
 #include "log_file.h"
 #include "param_keys.h"
 #include "platform.h"
+#include "remote_page.h"
 #include "routes.h"
 #include "server_seams.h"
 #include "service_manager.h"
@@ -211,7 +212,10 @@ void register_guards(httplib::Server & svr, const Options & o, Startup & startup
     const bool preview_network = preview_network_for(o.preview_network, policy.loopback);
     svr.set_post_routing_handler([preview_network](const httplib::Request & req, httplib::Response & res) {
         const bool preview = is_preview_path(req.path) && res.status == 200;
-        for (const auto & h : preview ? preview_headers(preview_network) : security_headers())
+        const bool remote = is_remote_page_path(req.path) && res.status == 200;
+        const auto & headers =
+            preview ? preview_headers(preview_network) : (remote ? remote_security_headers() : security_headers());
+        for (const auto & h : headers)
             if (!res.has_header(h.first)) res.set_header(h.first, h.second);
     });
     // A handler that reads a field of the wrong type out of a request throws; that is the client's
@@ -547,6 +551,17 @@ int wire_app(App & app, const Options & o, const StartPaths & paths, bool load_b
     return 0;
 }
 
+// The self-contained mobile chat page at /remote and /remote/.
+void mount_remote(httplib::Server & svr) {
+    const auto serve = [](const httplib::Request &, httplib::Response & res) {
+        const std::string_view html = remote_page_html();
+        res.set_content(html.data(), html.size(), "text/html; charset=utf-8");
+        res.set_header("Cache-Control", "no-cache");
+    };
+    svr.Get("/remote", serve);
+    svr.Get("/remote/", serve);
+}
+
 // The UI's files at "/", or a page that says how to build them.
 void mount_ui(httplib::Server & svr, const std::string & ui_dir) {
     if (!ui_dir.empty()) {
@@ -679,6 +694,7 @@ int run(int argc, char ** argv, const Embedding & embedding) {
     register_rag_routes(svr, app);
     register_llama_routes(svr, app);
     register_agent_routes(svr, app.agent_routes);
+    mount_remote(svr);
     mount_ui(svr, paths.ui_dir);
 
     backends.progress = [&startup](const std::string & file, bool probing) { startup.loading(file, probing); };

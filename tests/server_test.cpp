@@ -55,6 +55,7 @@
 #include "param_keys.h"
 #include "server_options.h"
 #include "plan_view.h"
+#include "remote_page.h"
 #include "request_sampling.h"
 #include "log_file.h"
 #include "service_spec.h"
@@ -1805,6 +1806,67 @@ static void access_tests() {
             check(!is_chat_route(m, path) && d.status == 403 && d.code == "chat_only",
                   std::string("the chat password gets 403 chat_only on ") + m + " " + path);
         }
+
+        // /remote and /remote/ are allowed without auth even when API key and chat password are set,
+        // without matching /remote/... or opening any /api/* routes.
+        check(is_remote_page_path("/remote") && is_remote_page_path("/remote/"),
+              "is_remote_page_path matches /remote and /remote/");
+        check(!is_remote_page_path("/remote/foo") && !is_remote_page_path("/remote/api/conversations") &&
+                  !is_remote_page_path("/remotex") && !is_remote_page_path("/") && !is_remote_page_path("/api/info"),
+              "is_remote_page_path rejects /remote/... and other paths");
+        AccessPolicy lan_both = both;
+        lan_both.loopback = false;
+        for (const char * p : {"/remote", "/remote/"}) {
+            RequestFacts r = req("GET", p);
+            r.host = "192.168.1.50:8765";
+            check(check_access(both, req("GET", p)).allowed(),
+                  std::string("GET ") + p + " allowed on loopback without auth when keys are set");
+            check(check_access(lan_both, r).allowed(),
+                  std::string("GET ") + p + " allowed on LAN without auth when keys are set");
+        }
+        check(check_access(lan_both, req("GET", "/api/conversations")).status == 401 &&
+                  check_access(lan_both, req("GET", "/api/info")).status == 401 &&
+                  check_access(lan_both, req("GET", "/api/memories")).status == 401 &&
+                  check_access(lan_both, req("GET", "/api/models")).status == 401,
+              "/api/* routes stay 401 without auth when /remote is open");
+        check(!is_chat_route("GET", "/remote") && !is_chat_route("GET", "/remote/"),
+              "/remote is not a chat API route");
+        const auto csp_of = [](const std::vector<std::pair<std::string, std::string>> & hs) {
+            for (const auto & [k, v] : hs)
+                if (k == "Content-Security-Policy") return v;
+            return std::string();
+        };
+        const std::string main_csp = csp_of(security_headers());
+        const std::string remote_csp = csp_of(remote_security_headers());
+        check(main_csp.find("script-src 'self'") != std::string::npos &&
+                  main_csp.find("unsafe-inline") == std::string::npos &&
+                  main_csp.find("sha256-") == std::string::npos,
+              "main UI security_headers() CSP stays strict and untouched");
+        check(remote_csp.find("script-src 'sha256-") != std::string::npos &&
+                  remote_csp.find("style-src 'sha256-") != std::string::npos &&
+                  remote_csp.find("unsafe-inline") == std::string::npos &&
+                  remote_csp.find("connect-src 'self'") != std::string::npos,
+              "/remote CSP uses SHA-256 hashes with no unsafe-inline");
+        const std::string_view html = remote_page_html();
+        check(html.find("<!doctype html>") != std::string_view::npos &&
+                  html.find("Vocal MOE Remote") != std::string_view::npos &&
+                  html.find("apple-mobile-web-app-capable") != std::string_view::npos &&
+                  html.find("viewport-fit=cover") != std::string_view::npos &&
+                  html.find("vocalmoe_remote_key") != std::string_view::npos &&
+                  html.find("vocalmoe_remote_name") != std::string_view::npos &&
+                  html.find("/api/memories") != std::string_view::npos &&
+                  html.find("Authorization") != std::string_view::npos,
+              "embedded /remote HTML contains expected app markup");
+        check(html.find("cdn.") == std::string_view::npos && html.find("googleapis") == std::string_view::npos &&
+                  html.find("unpkg.com") == std::string_view::npos &&
+                  html.find("jsdelivr") == std::string_view::npos && html.find("cdnjs") == std::string_view::npos &&
+                  html.find("https://") == std::string_view::npos &&
+                  html.find("src=\"http") == std::string_view::npos &&
+                  html.find("href=\"http") == std::string_view::npos &&
+                  html.find("url(http") == std::string_view::npos,
+              "embedded /remote HTML has zero external URLs or CDN references");
+        check(html.find(" style=\"") == std::string_view::npos,
+              "embedded /remote HTML has no inline style attributes");
     }
 
     check(launch_refusal("127.0.0.1", "", false).empty() && launch_refusal("localhost", "", false).empty() &&

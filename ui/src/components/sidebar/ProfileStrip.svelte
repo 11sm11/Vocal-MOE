@@ -3,6 +3,7 @@
   // Mine / All / person filter pills, in the sidebar right above the Conversations tab. The chosen
   // pill is kept in prefs.profileFilter, so the Conversations screen shows what it selects.
   import Icon from '../Icon.svelte';
+  import MemoriesDialog from './MemoriesDialog.svelte';
   import { knownProfiles, type ProfileFilter } from '../../lib/profile';
   import { agent } from '../../stores/agent.svelte';
   import { prefs } from '../../stores/prefs.svelte';
@@ -10,6 +11,7 @@
 
   let editingProfile = $state(false);
   let profileInput = $state('');
+  let memoriesOpen = $state(false);
 
   let people = $derived(knownProfiles(agent.conversations, prefs.profileName));
   let otherPeople = $derived(
@@ -82,6 +84,11 @@
     </button>
   {/if}
 
+  <button type="button" class="profile-chip memories-button" title={t('memories.title')} onclick={() => (memoriesOpen = true)}>
+    <Icon name="edit" size={14} />
+    <span class="profile-label">{t('memories.button')}</span>
+  </button>
+
   {#if showFilterBar}
     <div class="filter-pills" role="group" aria-label={t('profile.filter')}>
       {#if prefs.profileName}
@@ -109,6 +116,8 @@
     </div>
   {/if}
 </div>
+
+<MemoriesDialog bind:open={memoriesOpen} />
 
 <style>
   .profile-bar {

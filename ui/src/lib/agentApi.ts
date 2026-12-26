@@ -35,6 +35,7 @@ import {
 } from './agent';
 import { isObject } from './guards';
 import { isSavedSystemPrompts, type SavedSystemPrompts } from './systemPrompts';
+import { isMemories, type Memories, type MemoriesUpdate } from './memories';
 
 const seg = encodeURIComponent;
 
@@ -118,6 +119,11 @@ export const agentApi = {
   systemPrompts: () => request<SavedSystemPrompts>('GET', 'api/system-prompts', undefined, isSavedSystemPrompts),
   saveSystemPrompts: (body: SavedSystemPrompts) =>
     request<SavedSystemPrompts>('PUT', 'api/system-prompts', body, isSavedSystemPrompts),
+
+  /** Household (family) facts and per-chatter memories kept on the host. */
+  memories: () => request<Memories>('GET', 'api/memories', undefined, isMemories),
+  /** Changes only the fields given; answers with the full updated memories. */
+  saveMemories: (body: MemoriesUpdate) => request<Memories>('PUT', 'api/memories', body, isMemories),
 
   skills: () => request<Skill[]>('GET', 'api/skills', undefined, isListOf<Skill>(isSkill)),
   createSkill: (s: { name: string; description: string; body: string }) => request<unknown>('POST', 'api/skills', s),

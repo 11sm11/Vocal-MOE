@@ -196,6 +196,10 @@ public:
     json task_view(const json & task) const;
 
 private:
+    std::string base_system_prompt(const json & conv, bool remote) const;
+    // `base` plus the household facts and the active chatter's memory, when saved.
+    std::string with_memories(const json & conv, std::string base) const;
+
     struct Run;
     struct External;
 

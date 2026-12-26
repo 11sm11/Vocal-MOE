@@ -2216,6 +2216,105 @@ static void preview_tests() {
     check(!open_preview(r, json::object()).ok, "open_preview: no path fails");
 }
 
+static void memory_tests() {
+    TempDir data("memories");
+    const fs::path file = data.path / "agent" / "chatter_memories.json";
+    {
+        AgentStore st(data.path.u8string());
+        st.load();
+        check(st.memories() == json{{"household", ""}, {"chatters", json::object()}},
+              "with no file, memories are empty");
+        const std::string hh = "  Alex and Sam are married. \n";
+        json m = st.update_memories(&hh, nullptr, nullptr);
+        check(m["household"] == "Alex and Sam are married.", "household is trimmed");
+        const std::string alex = "alex", likes = "Likes tea.";
+        m = st.update_memories(nullptr, &alex, &likes);
+        check(m["chatters"] == json{{"alex", "Likes tea."}} && m["household"] == "Alex and Sam are married.",
+              "a chatter is saved and the household kept");
+        const std::string Alex = "  Alex ", cats = "Has two cats.";
+        m = st.update_memories(nullptr, &Alex, &cats);
+        check(m["chatters"].size() == 1 && m["chatters"].contains("Alex") &&
+                  m["chatters"]["Alex"] == "Has two cats.",
+              "a chatter update matches case-insensitively and keeps one entry");
+        const std::string sam = "Sam", bikes = "Rides bikes.";
+        m = st.update_memories(nullptr, &sam, &bikes);
+        check(m["chatters"].size() == 2 && m["chatters"]["Alex"] == "Has two cats.",
+              "saving one chatter leaves the others");
+        const std::string blank = "   \n ";
+        m = st.update_memories(nullptr, &alex, &blank);
+        check(!m["chatters"].contains("Alex") && m["chatters"].size() == 1 && m["chatters"]["Sam"] == "Rides bikes." &&
+                  m["household"] == "Alex and Sam are married.",
+              "an empty chatter text removes that chatter only");
+        std::string longtext;
+        for (int i = 0; i < 4500; ++i) longtext += "\xC3\xA9";
+        const std::string kid = "Kid";
+        m = st.update_memories(&longtext, &kid, &longtext);
+        auto chars = [](const std::string & t) {
+            size_t n = 0;
+            for (unsigned char c : t) n += (c & 0xC0) != 0x80;
+            return n;
+        };
+        check(chars(m["household"].get<std::string>()) == 4000 && chars(m["chatters"]["Kid"].get<std::string>()) == 4000,
+              "memory texts are capped at 4000 characters, not inside one");
+        const std::string odd = " Kid \xC2\xB7  Two ";
+        check(normalize_chatter_name(odd) == "Kid Two", "a chatter name drops the title separator and collapses spaces");
+        check(normalize_chatter_name(std::string(40, 'a')).size() == 32, "a chatter name is capped at 32 characters");
+        check(fs::exists(file), "memories are written to chatter_memories.json beside system_prompts.json");
+    }
+    {
+        AgentStore st(data.path.u8string());
+        st.load();
+        const json m = st.memories();
+        check(m["chatters"].contains("Sam") && m["chatters"].contains("Kid") && !m["chatters"].contains("Alex") &&
+                  !m["household"].get<std::string>().empty(),
+              "memories are read back from disk");
+    }
+    {
+        auto rig = std::make_unique<Rig>();
+        const std::string c = rig->conversation("ask", false);
+        const std::string hh = "The dog is Rex.", alex = "Alex", st_ = "Alex likes tea.", sam = "Sam",
+                          at = "Sam likes coffee.";
+        rig->store->update_memories(&hh, &alex, &st_);
+        rig->store->update_memories(nullptr, &sam, &at);
+        std::string p = rig->agent->system_prompt(rig->conv(c), false);
+        check(p.find("Household facts:\nThe dog is Rex.") != std::string::npos && p.find("likes tea") == std::string::npos &&
+                  p.find("likes coffee") == std::string::npos,
+              "with no chatter known, only the household facts are added");
+        rig->store->edit_conversation(c, [](json & cv) { cv["system"] = "Be brief.\n\nYou are chatting with alex."; }, false);
+        p = rig->agent->system_prompt(rig->conv(c), false);
+        check(p.find("Household facts:\nThe dog is Rex.") != std::string::npos &&
+                  p.find("About alex:\nAlex likes tea.") != std::string::npos && p.find("likes coffee") == std::string::npos,
+              "the chatter named in the system prompt gets their own memory, case-insensitively, and no one else's");
+        rig->store->edit_conversation(c, [](json & cv) {
+            cv["system"] = "";
+            cv["title"] = "Sam \xC2\xB7 hello";
+        }, false);
+        p = rig->agent->system_prompt(rig->conv(c), true);
+        check(p.find("About Sam:\nSam likes coffee.") != std::string::npos && p.find("likes tea") == std::string::npos,
+              "the chatter is read from the title prefix when the system prompt names none");
+        rig->store->edit_conversation(c, [](json & cv) { cv["chatter"] = "Alex"; }, false);
+        p = rig->agent->system_prompt(rig->conv(c), false);
+        check(p.find("About Alex:\nAlex likes tea.") != std::string::npos && p.find("likes coffee") == std::string::npos,
+              "a conversation's own chatter field wins");
+        size_t n = 0;
+        for (size_t i = p.find("Household facts:"); i != std::string::npos; i = p.find("Household facts:", i + 1)) ++n;
+        check(n == 1, "the household facts appear once");
+        rig->store->edit_conversation(c, [p](json & cv) { cv["system"] = p; }, false);
+        const std::string again = rig->agent->system_prompt(rig->conv(c), false);
+        n = 0;
+        for (size_t i = again.find("Household facts:"); i != std::string::npos; i = again.find("Household facts:", i + 1)) ++n;
+        size_t k = 0;
+        for (size_t i = again.find("likes tea."); i != std::string::npos; i = again.find("likes tea.", i + 1)) ++k;
+        check(n == 1 && k == 1, "memories already in the prompt are not added again");
+        const std::string w = rig->conversation("ask", true);
+        rig->store->edit_conversation(w, [](json & cv) { cv["chatter"] = "Sam"; }, false);
+        p = rig->agent->system_prompt(rig->conv(w), false);
+        check(p.find("Household facts:\nThe dog is Rex.") != std::string::npos &&
+                  p.find("About Sam:\nSam likes coffee.") != std::string::npos,
+              "a conversation with a workspace gets the memories too");
+    }
+}
+
 int main() {
     confinement_tests();
     classifier_tests();
@@ -2230,6 +2329,7 @@ int main() {
     connect_tests();
     catalog_round_trip_tests();
     store_tests();
+    memory_tests();
     access_tests();
     audience_tests();
     rag_store_tests();

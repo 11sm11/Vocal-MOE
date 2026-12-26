@@ -21,6 +21,15 @@
 
 namespace bmoe::server::agent {
 
+// Longest household or chatter memory text kept, in characters.
+inline constexpr size_t k_memory_max_chars = 4000;
+
+// A chatter name as the UI keeps it (profile.ts): '·' to space, whitespace collapsed, trimmed, 32 chars.
+std::string normalize_chatter_name(const std::string & raw);
+// A memory text trimmed and capped at k_memory_max_chars characters.
+std::string cap_memory_text(const std::string & raw);
+std::string ascii_lower(const std::string & s);
+
 // A new identifier: a time prefix that sorts by creation, then random hex. `prefix` names the kind
 // ("c" conversation, "i" item, ...), so an id read in a log says what it is.
 std::string new_id(const char * prefix);
@@ -99,6 +108,13 @@ public:
     json system_prompts() const;
     void set_system_prompts(json data);
 
+    // ---- chatter memories: {household, chatters: {DisplayName: text}} ----
+    // Household facts shared by everyone, plus one text per chatter name (matched case-insensitively).
+    json memories() const;
+    // Partial update under the lock: `household` nullptr keeps it; `chatter` + `text` set that
+    // chatter's text (an empty text removes the chatter). Returns the full updated memories.
+    json update_memories(const std::string * household, const std::string * chatter, const std::string * text);
+
     const std::string & data_dir() const { return data_dir_; }
 
 private:
@@ -116,6 +132,7 @@ private:
     std::map<std::string, bool> skills_;
     std::map<std::string, std::string> keys_; // provider id -> key
     json system_prompts_ = json{{"default_text", ""}, {"presets", json::array()}};
+    json memories_ = json{{"household", ""}, {"chatters", json::object()}};
 };
 
 } // namespace bmoe::server::agent

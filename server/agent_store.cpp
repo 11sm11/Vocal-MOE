@@ -78,6 +78,81 @@ json summary(const json & c) {
 
 AgentStore::AgentStore(std::string data_dir) : data_dir_(std::move(data_dir)) {}
 
+
+// ---- chatter memories ----
+
+namespace {
+
+bool is_space_byte(unsigned char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
+}
+
+// Cuts `s` to at most `max_chars` UTF-8 characters (code points), never inside a character.
+std::string cap_chars(const std::string & s, size_t max_chars) {
+    size_t n = 0;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if ((static_cast<unsigned char>(s[i]) & 0xC0) == 0x80) continue;
+        if (n == max_chars) return s.substr(0, i);
+        ++n;
+    }
+    return s;
+}
+
+std::string trim_ascii(const std::string & s) {
+    size_t a = 0, b = s.size();
+    while (a < b && is_space_byte(static_cast<unsigned char>(s[a]))) ++a;
+    while (b > a && is_space_byte(static_cast<unsigned char>(s[b - 1]))) --b;
+    return s.substr(a, b - a);
+}
+
+} // namespace
+
+std::string normalize_chatter_name(const std::string & raw) {
+    // Same rules as ui/src/lib/profile.ts normalizeProfileName: '·' becomes a space, whitespace
+    // collapses, trim, cap at 32 characters, trim again.
+    std::string s;
+    bool space = false;
+    for (size_t i = 0; i < raw.size();) {
+        const unsigned char c = static_cast<unsigned char>(raw[i]);
+        const bool middot = c == 0xC2 && i + 1 < raw.size() && static_cast<unsigned char>(raw[i + 1]) == 0xB7;
+        if (middot || is_space_byte(c)) {
+            space = true;
+            i += middot ? 2 : 1;
+            continue;
+        }
+        if (space && !s.empty()) s += ' ';
+        space = false;
+        size_t len = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 1;
+        s += raw.substr(i, std::min(len, raw.size() - i));
+        i += len;
+    }
+    return trim_ascii(cap_chars(s, 32));
+}
+
+std::string cap_memory_text(const std::string & raw) {
+    return cap_chars(trim_ascii(raw), k_memory_max_chars);
+}
+
+std::string ascii_lower(const std::string & s) {
+    std::string out = s;
+    for (char & c : out)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return out;
+}
+
+namespace {
+// Sets (or, with an empty text, removes) a chatter, matching an existing key case-insensitively.
+// The latest saved spelling of the name becomes the key.
+void set_chatter_locked(json & chatters, const std::string & name, const std::string & text) {
+    const std::string key = ascii_lower(name);
+    for (auto it = chatters.begin(); it != chatters.end();) {
+        if (ascii_lower(it.key()) == key) it = chatters.erase(it);
+        else ++it;
+    }
+    if (!text.empty()) chatters[name] = text;
+}
+} // namespace
+
 std::string AgentStore::dir() const {
     return (fs::u8path(data_dir_) / "agent").u8string();
 }
@@ -105,6 +180,21 @@ std::vector<std::string> AgentStore::load() {
             }
         }
         system_prompts_ = std::move(clean);
+    }
+    if (read_json(d / "chatter_memories.json", j, warnings) && j.is_object()) {
+        json clean{{"household", ""}, {"chatters", json::object()}};
+        if (j.contains("household") && j["household"].is_string())
+            clean["household"] = cap_memory_text(j["household"].get<std::string>());
+        if (j.contains("chatters") && j["chatters"].is_object()) {
+            for (auto it = j["chatters"].begin(); it != j["chatters"].end(); ++it) {
+                if (!it.value().is_string()) continue;
+                const std::string name = normalize_chatter_name(it.key());
+                const std::string text = cap_memory_text(it.value().get<std::string>());
+                if (name.empty() || text.empty()) continue;
+                set_chatter_locked(clean["chatters"], name, text);
+            }
+        }
+        memories_ = std::move(clean);
     }
     if (read_json(d / "skills.json", j, warnings) && j.is_object())
         for (auto it = j.begin(); it != j.end(); ++it)
@@ -414,6 +504,22 @@ void AgentStore::set_system_prompts(json data) {
     std::lock_guard<std::mutex> lk(m_);
     system_prompts_ = std::move(data);
     save_list_locked("system_prompts.json", system_prompts_);
+}
+
+json AgentStore::memories() const {
+    std::lock_guard<std::mutex> lk(m_);
+    return memories_;
+}
+
+json AgentStore::update_memories(const std::string * household, const std::string * chatter, const std::string * text) {
+    std::lock_guard<std::mutex> lk(m_);
+    if (household) memories_["household"] = cap_memory_text(*household);
+    if (chatter && text) {
+        const std::string name = normalize_chatter_name(*chatter);
+        if (!name.empty()) set_chatter_locked(memories_["chatters"], name, cap_memory_text(*text));
+    }
+    save_list_locked("chatter_memories.json", memories_);
+    return memories_;
 }
 
 } // namespace bmoe::server::agent

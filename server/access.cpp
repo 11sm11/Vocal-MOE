@@ -110,6 +110,8 @@ bool is_chat_route(const std::string & method, const std::string & path) {
     const std::string m = method == "HEAD" ? "GET" : method;
     if (path == "/api/info" || path == "/api/events") return m == "GET";
     if (path == "/api/conversations") return m == "GET" || m == "POST";
+    // Household and per-chatter memories: family members on the chat password read and edit them.
+    if (path == "/api/memories") return m == "GET" || m == "PUT";
     // Images made on this PC, shown by a chat client such as Vocal MOE Remote.
     if (path == "/api/generated-images/imagine") return m == "POST";
     for (const char * p : {"/api/generated-images/file/", "/api/generated-images/chat/"}) {

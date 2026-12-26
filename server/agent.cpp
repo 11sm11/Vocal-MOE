@@ -408,7 +408,70 @@ std::vector<std::pair<Skill, bool>> Agent::skills(const std::string & workspace_
 
 // ---- requests to the model ----
 
+namespace {
+
+// The chatter of a conversation: its own `chatter` field, else the <Name> in the
+// "You are chatting with <Name>." line the UI adds to the system prompt, else the "<Name> · "
+// prefix of its title. Empty when none is known.
+std::string conversation_chatter(const json & conv) {
+    if (conv.contains("chatter") && conv["chatter"].is_string()) {
+        const std::string n = normalize_chatter_name(conv["chatter"].get<std::string>());
+        if (!n.empty()) return n;
+    }
+    const std::string own = conv.value("system", std::string());
+    static const std::string lead = "You are chatting with ";
+    const size_t at = own.rfind(lead);
+    if (at != std::string::npos) {
+        const size_t start = at + lead.size();
+        size_t end = own.find('\n', start);
+        if (end == std::string::npos) end = own.size();
+        std::string line = own.substr(start, end - start);
+        while (!line.empty() && (line.back() == ' ' || line.back() == '\r')) line.pop_back();
+        if (!line.empty() && line.back() == '.') line.pop_back();
+        const std::string n = normalize_chatter_name(line);
+        if (!n.empty()) return n;
+    }
+    const std::string title = conv.value("title", std::string());
+    static const std::string sep = " \xC2\xB7 ";
+    const size_t idx = title.find(sep);
+    // profile.ts: the separator must start after the first character and within 32 characters.
+    if (idx == std::string::npos || idx == 0 || idx > 32 * 4) return "";
+    return normalize_chatter_name(title.substr(0, idx));
+}
+
+bool contains_ci(const std::string & hay, const std::string & needle) {
+    return ascii_lower(hay).find(ascii_lower(needle)) != std::string::npos;
+}
+
+} // namespace
+
 std::string Agent::system_prompt(const json & conv, bool remote) const {
+    return with_memories(conv, base_system_prompt(conv, remote));
+}
+
+std::string Agent::with_memories(const json & conv, std::string s) const {
+    if (!d_.store) return s;
+    const json mem = d_.store->memories();
+    const std::string household = mem.value("household", std::string());
+    auto add = [&s](const std::string & section) {
+        if (contains_ci(s, section)) return;
+        s += (s.empty() ? "" : "\n\n") + section;
+    };
+    if (!household.empty()) add("Household facts:\n" + household);
+    const std::string who = conversation_chatter(conv);
+    if (!who.empty() && mem.contains("chatters") && mem["chatters"].is_object()) {
+        const std::string key = ascii_lower(who);
+        for (auto it = mem["chatters"].begin(); it != mem["chatters"].end(); ++it) {
+            if (ascii_lower(it.key()) != key || !it.value().is_string()) continue;
+            const std::string text = it.value().get<std::string>();
+            if (!text.empty()) add("About " + who + ":\n" + text);
+            break;
+        }
+    }
+    return s;
+}
+
+std::string Agent::base_system_prompt(const json & conv, bool remote) const {
     // Plain chat: the model as it is, with nothing the person did not write (their own system prompt,
     // when they set one). A conversation that can
     // reach no folder (none chosen, or a request from beyond loopback, which file tools refuse) is

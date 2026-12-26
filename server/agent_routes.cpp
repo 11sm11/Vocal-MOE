@@ -366,6 +366,40 @@ void register_conversation_routes(httplib::Server & svr, const AgentRouteDeps & 
         d.store->set_system_prompts(clean);
         send_json(res, clean);
     });
+    // Household (family) facts and per-chatter memories, kept on this host so every device shares
+    // them. Open to the chat password too (access.cpp): a family member chatting from a phone reads
+    // and edits them.
+    svr.Get("/api/memories", [&d](const httplib::Request &, httplib::Response & res) {
+        send_json(res, d.store->memories());
+    });
+    svr.Put("/api/memories", [&d](const httplib::Request & req, httplib::Response & res) {
+        json body;
+        if (!parse_body(req, res, body)) return;
+        if (!body.is_object()) return send_error(res, 400, "the body must be an object", "invalid_request");
+        std::string household, chatter, text;
+        const bool has_household = body.contains("household");
+        const bool has_chatter = body.contains("chatter");
+        if (has_household) {
+            if (!body["household"].is_string())
+                return send_error(res, 400, "household must be a string", "invalid_request");
+            household = body["household"].get<std::string>();
+        }
+        if (has_chatter) {
+            if (!body["chatter"].is_string())
+                return send_error(res, 400, "chatter must be a string", "invalid_request");
+            chatter = agent::normalize_chatter_name(body["chatter"].get<std::string>());
+            if (chatter.empty()) return send_error(res, 400, "chatter must be a name", "invalid_request");
+            if (!body.contains("text") || !body["text"].is_string())
+                return send_error(res, 400, "text must be a string when chatter is given", "invalid_request");
+            text = body["text"].get<std::string>();
+        } else if (body.contains("text")) {
+            return send_error(res, 400, "text needs the chatter it belongs to", "invalid_request");
+        }
+        // Only the fields given change, in one locked step, so two people editing different
+        // memories from different phones never overwrite each other.
+        send_json(res, d.store->update_memories(has_household ? &household : nullptr, has_chatter ? &chatter : nullptr,
+                                                has_chatter ? &text : nullptr));
+    });
     svr.Patch(R"(/api/conversations/([^/]+))", [&d](const httplib::Request & req, httplib::Response & res) {
         const std::string id = req.matches[1].str();
         json body;

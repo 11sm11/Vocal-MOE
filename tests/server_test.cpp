@@ -1756,6 +1756,12 @@ static void access_tests() {
             check(d.status == 403 && d.code == "chat_only" && !chat_tier_request(),
                   std::string("the chat password gets 403 chat_only on ") + m + " " + path);
         }
+        for (const auto & [m, path] : {std::pair{"GET", "/api/memories"}, std::pair{"PUT", "/api/memories"}}) {
+            const AccessDecision d = check_access(both, with(m, path, "family"));
+            check(d.allowed() && chat_tier_request(), std::string("the chat password opens ") + m + " " + path);
+        }
+        check(check_access(both, with("DELETE", "/api/memories", "family")).status == 403,
+              "the chat password cannot DELETE /api/memories");
         check(check_access(both, with("GET", "/api/info", "wrong")).status == 401, "a wrong password or key is 401");
         check(check_access(both, with("GET", "/api/info", nullptr)).status == 401, "no password or key is 401");
         check(check_access(both, with("GET", "/api/models", "wrong")).status == 401, "a wrong key on an admin route is 401");

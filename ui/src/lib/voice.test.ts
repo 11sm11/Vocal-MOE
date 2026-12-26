@@ -75,6 +75,21 @@ describe('voice helpers', () => {
     expect(formatSpeechRate(1.1000000000000001)).toBe('1.1x');
     expect(formatSpeechRate(2.5)).toBe('2.0x');
   });
+
+  it('drops {stage directions} from speech and leaves other text as before', () => {
+    expect(stripMarkdownForSpeech('{tilts head slightly} Hello {smirks}')).toBe('Hello');
+    expect(stripMarkdownForSpeech('{crinkles face with a smirk} That is a good one.')).toBe('That is a good one.');
+    // Only the spoken copy is cleaned; the chat text itself is not changed by it.
+    const chat = '{tilts head slightly} Hello {smirks}';
+    stripMarkdownForSpeech(chat);
+    expect(chat).toBe('{tilts head slightly} Hello {smirks}');
+    // A reply that is only a stage direction has nothing to say.
+    expect(stripMarkdownForSpeech('{nods}')).toBe('');
+    // Code blocks and normal text behave as before.
+    expect(stripMarkdownForSpeech('Plain text, as written.')).toBe('Plain text, as written.');
+    expect(stripMarkdownForSpeech('Before\n```js\nif (a) { b(); }\n```\nAfter')).toBe('Before After');
+    expect(stripMarkdownForSpeech('## Heading\nSee [docs](https://example.com) [1] and `code`!')).toBe('Heading See docs and code!');
+  });
 });
 
 describe('documentFiles helpers', () => {

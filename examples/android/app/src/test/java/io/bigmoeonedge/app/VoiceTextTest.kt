@@ -63,4 +63,23 @@ class VoiceTextTest {
         val closed = open + "\n```\nDone. Next"
         assertEquals(closed.length - 4, streamCut(closed, cut, false))
     }
+
+    @Test
+    fun stageDirectionsAreNotRead() {
+        assertEquals("Hello", speakable("{tilts head slightly} Hello {smirks}").joinToString(" "))
+        assertEquals("Plain text, as written.", speakable("Plain text, as written.").joinToString(" "))
+    }
+
+    @Test
+    fun streamCutWaitsForAClosedStageDirection() {
+        val open = "Here is a first sentence for you. {tilts head. slightly"
+        val cut = streamCut(open, 0, false)
+        assertEquals("Here is a first sentence for you. ", open.substring(0, cut))
+        // Nothing before the open stage direction is left: wait.
+        assertEquals(cut, streamCut(open, cut, false))
+        // Closed: the rest can be read, and the stage direction is not spoken.
+        val closed = open + "} And then more follows. Next"
+        val end = streamCut(closed, cut, false)
+        assertEquals("And then more follows.", speakable(closed.substring(cut, end)).joinToString(" "))
+    }
 }

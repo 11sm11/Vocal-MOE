@@ -49,6 +49,16 @@ static void prefs_tests() {
           "prefs: a refused patch applies nothing of itself");
     check(merge_prefs(p, json{{"somethingNewer", 1}}, err), "prefs: a field from a newer app is ignored");
     check(!DesktopPrefs{}.serve_on_network, "prefs: the network is not served until asked");
+    check(!DesktopPrefs{}.start_minimized_to_tray && !prefs_to_json(DesktopPrefs{}).value("startMinimizedToTray", true),
+          "prefs: the window is shown at start until asked otherwise");
+    {
+        DesktopPrefs m;
+        check(merge_prefs(m, json{{"startMinimizedToTray", true}}, err) && m.start_minimized_to_tray &&
+                  prefs_to_json(m).value("startMinimizedToTray", false),
+              "prefs: start minimized to tray is a preference");
+        check(!merge_prefs(m, json{{"startMinimizedToTray", "yes"}}, err) && m.start_minimized_to_tray,
+              "prefs: start minimized to tray that is not a boolean is refused");
+    }
     check(merge_prefs(p, json{{"serveOnNetwork", true}}, err) && p.serve_on_network &&
               prefs_to_json(p).value("serveOnNetwork", false),
           "prefs: serving the network is a preference");

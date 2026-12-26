@@ -58,11 +58,11 @@
         {#if desktopState.present}<Network />{/if}
         <Appearance />
         {#if desktopState.present}<AppSettings />{/if}
-        <Documents />
         <VoiceSettings />
       {:else if section === 'tools'}
         <ToolsSettings />
         <ImageGenSettings />
+        <Documents />
       {:else if section === 'providers'}
         <Providers />
       {:else if section === 'system'}

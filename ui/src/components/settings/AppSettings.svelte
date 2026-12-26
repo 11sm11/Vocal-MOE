@@ -47,6 +47,13 @@
     <input id="tray" type="checkbox" class="switch" role="switch" checked={desktopState.prefs.closeToTray === true} onchange={(e) => desktopState.setPrefs({ closeToTray: e.currentTarget.checked })} />
   </div>
   <div class="setting">
+    <label class="what" for="start-minimized">
+      <span class="label">{t('app.startMinimized')}</span>
+      <span class="muted small">{t('app.startMinimized.help')}</span>
+    </label>
+    <input id="start-minimized" type="checkbox" class="switch" role="switch" checked={desktopState.prefs.startMinimizedToTray === true} onchange={(e) => desktopState.setPrefs({ startMinimizedToTray: e.currentTarget.checked })} />
+  </div>
+  <div class="setting">
     <label class="what" for="notify">
       <span class="label">{t('app.notifications')}</span>
       <span class="muted small">{t('app.notifications.help')}</span>

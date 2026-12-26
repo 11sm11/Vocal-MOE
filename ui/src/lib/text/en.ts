@@ -522,6 +522,8 @@ export const en = {
   'settings.textSize.help': 'Makes every word on these screens larger or smaller.',
   'settings.app': 'App',
   'app.tray': 'Keep running when the window is closed',
+  'app.startMinimized': 'Start minimized to tray',
+  'app.startMinimized.help': 'Vocal MOE starts in the tray (the menu bar on a Mac) without opening its window. Click the tray icon to open it.',
   'app.tray.help': 'The app stays in the tray (the menu bar on a Mac), so scheduled tasks and other apps keep working. Quit stops it.',
   'app.notifications': 'Notifications',
   'app.notifications.help': 'Tell me when an answer is ready or the agent needs me while the window is in the background.',

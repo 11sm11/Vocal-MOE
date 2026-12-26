@@ -315,7 +315,7 @@
       {#if extras.length}
         <!-- Image is listed whenever the local model is the route, disabled with the reason while it
              reads no images: the feature is found before it can be used, as on the phones. -->
-        <!-- On a phone the "+" goes first, at the left end of the bar, so its menu opens rightward
+        <!-- The "+" goes first, at the left end of the bar, so its menu opens rightward
              from the left edge and stays on the screen. -->
         <span class="more"><Menu items={extras} label={t('composer.more')} onselect={extra} switches chevron={false}>
           {#snippet trigger()}
@@ -573,13 +573,11 @@
   /* A phone's width: one row, the model's chip taking what the icons leave, Send always last. */
   .more {
     display: inline-flex;
+    order: -1;
   }
   @media (max-width: 640px) {
     .bar {
       flex-wrap: nowrap;
-    }
-    .more {
-      order: -1;
     }
     .more :global(.pop) {
       min-width: min(16rem, calc(100vw - 2rem));

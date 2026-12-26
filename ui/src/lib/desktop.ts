@@ -5,6 +5,8 @@ import type { ToolsPatch, ToolsState } from './tools';
 
 export interface DesktopPrefs {
   closeToTray?: boolean;
+  /** Start with the main window hidden in the tray (off by default). */
+  startMinimizedToTray?: boolean;
   port?: number;
   notifications?: boolean;
   uiScale?: number;

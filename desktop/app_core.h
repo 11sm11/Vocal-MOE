@@ -31,6 +31,8 @@ inline constexpr const char * kServerPortFile = "server.port";
 
 struct DesktopPrefs {
     bool close_to_tray = true; // closing the window keeps the app (and its server) running
+    // Starting the app keeps the main window hidden in the tray; the tray icon opens it.
+    bool start_minimized_to_tray = false;
     int port = 0;              // 0: the server's default port
     bool notifications = true;
     double ui_scale = 1.0;

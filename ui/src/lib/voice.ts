@@ -81,6 +81,8 @@ export function stripMarkdownForSpeech(text: string): string {
     .replace(/^#{1,6}\s+/gm, '')
     .replace(/^\s*[-*+]\s+/gm, '')
     .replace(/[*_~]+/g, '')
+    // Stage directions such as {tilts head slightly} are shown in chat but not read aloud.
+    .replace(/\{[^{}]*\}/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }

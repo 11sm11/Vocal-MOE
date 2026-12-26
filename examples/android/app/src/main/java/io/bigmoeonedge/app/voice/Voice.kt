@@ -1066,6 +1066,10 @@ private val BARE_URL = Regex("(?i)\\b(?:https?://|www\\.)\\S+")
 private val HEADING = Regex("(?m)^\\s{0,3}#{1,6}\\s*")
 private val QUOTE = Regex("(?m)^\\s*(?:>\\s?)+")
 private val EMPHASIS = Regex("[*_]+")
+// Stage directions such as {tilts head slightly}: shown in chat, not read aloud.
+private val STAGE_DIRECTION = Regex("""\{[^{}]*\}""")
+// Streamed output: a stage direction whose "}" has not arrived yet, held back until it does.
+private val OPEN_STAGE_DIRECTION = Regex("""\{[^{}]*$""")
 private val SPACE = Regex("\\s+")
 private val SENTENCE_END = Regex("(?<=[.!?])\\s+")
 private val CLAUSE_END = Regex("(?<=[.!?,;:])\\s+")
@@ -1094,18 +1098,25 @@ internal fun streamCut(text: String, from: Int, first: Boolean): Int {
     }
     // An open fence ends what comes before it, however short.
     if (limit < text.length && region.isNotBlank() && (best == from || !first)) best = limit
+    // A stage direction still open ("{tilts head") waits for its "}", so it is never read in pieces.
+    if (best > from) {
+        val open = OPEN_STAGE_DIRECTION.find(text.substring(from, best))
+        if (open != null) best = from + open.range.first
+    }
     return best
 }
 
 /**
  * A reply's Markdown as text to read aloud, in chunks each shorter than [SPEAK_CAP]: fences and
  * code ticks, heading, emphasis and quote marks gone, a link read as its label, a bare URL dropped,
- * whitespace collapsed, split at sentence ends.
+ * whitespace collapsed, split at sentence ends. Stage directions in curly braces ({smirks}) are
+ * left out.
  */
 internal fun speakable(markdown: String): List<String> {
     val plain = markdown
         .replace(FENCE, " ")
         .replace("`", "")
+        .replace(STAGE_DIRECTION, " ")
         .replace(IMAGE_OR_LINK, "$1")
         .replace(BARE_URL, " ")
         .replace(HEADING, "")

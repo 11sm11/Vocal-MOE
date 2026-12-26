@@ -226,6 +226,9 @@ public:
             return false;
         };
         has_tray_ = os::attach(w_, hooks);
+        // Start minimized to tray: the server and the tray icon start as usual, the window stays
+        // hidden until the tray icon (or a second launch) opens it. Without a tray it is shown.
+        if (has_tray_ && prefs().start_minimized_to_tray) os::hide_window(w_);
         w_.set_html(page("Starting…", "Starting the engine's server."));
         serial_.post([this] { start_server(); });
     }

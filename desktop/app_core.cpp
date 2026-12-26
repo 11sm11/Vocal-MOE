@@ -12,6 +12,7 @@ namespace bmoe::desktop {
 
 json prefs_to_json(const DesktopPrefs & p) {
     return json{{"closeToTray", p.close_to_tray},
+                {"startMinimizedToTray", p.start_minimized_to_tray},
                 {"port", p.port},
                 {"notifications", p.notifications},
                 {"uiScale", p.ui_scale},
@@ -29,14 +30,15 @@ bool merge_prefs(DesktopPrefs & p, const json & patch, std::string & err) {
     for (auto it = patch.begin(); it != patch.end(); ++it) {
         const std::string & k = it.key();
         const json & v = it.value();
-        if (k == "closeToTray" || k == "notifications" || k == "serveOnNetwork") {
+        if (k == "closeToTray" || k == "startMinimizedToTray" || k == "notifications" || k == "serveOnNetwork") {
             if (!v.is_boolean()) {
                 err = k + " must be true or false";
                 return false;
             }
-            (k == "closeToTray"     ? next.close_to_tray
-             : k == "notifications" ? next.notifications
-                                    : next.serve_on_network) = v.get<bool>();
+            (k == "closeToTray"              ? next.close_to_tray
+             : k == "startMinimizedToTray" ? next.start_minimized_to_tray
+             : k == "notifications"          ? next.notifications
+                                             : next.serve_on_network) = v.get<bool>();
         } else if (k == "port") {
             if (!v.is_number_integer() ||
                 (v.get<long long>() != 0 && (v.get<long long>() < kMinPort || v.get<long long>() > kMaxPort))) {

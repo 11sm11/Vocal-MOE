@@ -24,7 +24,7 @@ describe('generated images over the network', () => {
       calls.push({ path: String(path), init });
       if (String(path).includes('/file/')) {
         if (String(path).includes('missing')) return new Response('{}', { status: 404 });
-        return new Response(new Blob(['png'], { type: 'image/png' }), { status: 200, headers: { 'Content-Type': 'image/png' } });
+        return new Response('png', { status: 200, headers: { 'Content-Type': 'image/png' } });
       }
       if (String(path).includes('/chat/')) return new Response(JSON.stringify([{ id: 'i1', file: 'a.png', prompt: 'cat', after: '' }]));
       return new Response(JSON.stringify({ ok: true, file: 'a.png', id: 'i1', after: '' }));

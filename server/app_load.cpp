@@ -120,7 +120,7 @@ std::string App::load_current_locked(const PlanOutcome * given) {
         }
         publish_config();
         // dt:srv.load.auto
-    } else if (auto_plan()) {
+    } else if (auto_plan() && !store.has_saved_plan()) {
         host.unload();
         planning.job = host.begin_planning(store.config().model_path);
         // dt:srv.load.plan-admitted

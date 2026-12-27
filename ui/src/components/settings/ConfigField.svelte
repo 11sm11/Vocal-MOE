@@ -3,6 +3,7 @@
   // plan's decision for it, a value the server refused, and whether it waits for a reload. Every
   // screen that offers a setting draws it through here, so each reads the config the same way.
   import ParamField from './ParamField.svelte';
+  import LoraField from './LoraField.svelte';
   import { decisionsByKnob, planDecisions } from '../../lib/plan';
   import type { ParamSpec } from '../../lib/types';
   import { server } from '../../stores/server.svelte';
@@ -15,7 +16,11 @@
   const decision = $derived(decisionsByKnob(planDecisions(config?.plan)).get(spec.key));
 </script>
 
-{#if config}
+{#if config && server.params?.some((p) => p.key === 'lora-scaled') && (spec.key === 'lora' || spec.key === 'lora-scale' || spec.key === 'lora-scaled')}
+  {#if spec.key === 'lora'}
+    <LoraField {readOnly} {place} />
+  {/if}
+{:else if config}
   <ParamField
     {spec}
     value={config.values[spec.key]}

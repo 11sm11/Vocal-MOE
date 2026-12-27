@@ -7,6 +7,7 @@
   // again when a session opens and when a turn ends, so this page only draws it.
   import { onMount } from 'svelte';
   import PlanDecisions from '../components/plan/PlanDecisions.svelte';
+  import SavePlan from '../components/plan/SavePlan.svelte';
   import PlanCommand from '../components/plan/PlanCommand.svelte';
   import PlanProgress from '../components/plan/PlanProgress.svelte';
   import MachineStory from '../components/machine/MachineStory.svelte';
@@ -23,6 +24,7 @@
 
   let error = $state('');
   let applying = $state(false);
+  let savingPlan = $state(false);
   let applied = $state<AppliedChange[] | null>(null);
 
   async function measure() {
@@ -134,9 +136,14 @@
     <div class="actions">
       <button type="button" onclick={measure} disabled={measuring}>{measuring ? t('plan.measuring') : t('plan.measureAgain')}</button>
       <button type="button" class="primary" onclick={apply} disabled={applying || measuring} title={t('plan.apply.help')}>{t('plan.apply')}</button>
+      <button type="button" onclick={() => (savingPlan = true)} disabled={applying || measuring || loading}>{t('savedPlan.save')}</button>
     </div>
   {/if}
 </header>
+
+{#if savingPlan && modelPath}
+  {#key modelPath}<SavePlan model={modelPath} bind:open={savingPlan} />{/key}
+{/if}
 
 {#if plan?.available}
   <label class="auto">
@@ -194,6 +201,7 @@
         <p class="muted">{t('plan.measureFor', { name: modelName })}</p>
         <div class="apply">
           <button type="button" class="primary" onclick={measure} disabled={measuring}>{measuring ? t('plan.measuring') : t('plan.measure')}</button>
+          <button type="button" onclick={() => (savingPlan = true)} disabled={measuring || loading}>{t('savedPlan.save')}</button>
         </div>
       {:else}
         <!-- A plan is for one model: with none chosen, measuring has nothing to plan for. -->

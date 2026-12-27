@@ -105,6 +105,30 @@ void register_system_routes(httplib::Server & svr, App & app) {
         json refused = json::object();
         for (auto it = values.begin(); it != values.end(); ++it) {
             const ParamDesc * d = find_param(it.key());
+            if (d && it.key() == "lora-scaled") {
+                json list = it.value();
+                std::string why;
+                if (list.is_string()) {
+                    std::vector<LoraEntry> parsed;
+                    if (!parse_lora_scaled(list.get<std::string>(), parsed, why)) {
+                        refused[it.key()] = why;
+                        continue;
+                    }
+                    list = json::array();
+                    for (const LoraEntry & e : parsed) list.push_back({{"path", e.file}, {"scale", e.scale}});
+                }
+                if (list.is_array()) {
+                    for (json & e : list) {
+                        if (!e.is_object() || !e.contains("path")) continue; // the store rejects it
+                        json read;
+                        if (!app.model_path_for(req, e["path"], read, why)) break;
+                        e["path"] = read;
+                    }
+                    if (!why.empty()) refused[it.key()] = why;
+                    else accepted[it.key()] = list;
+                    continue;
+                }
+            }
             std::string why;
             json read;
             const bool reads = d && (it.key() == param_key::model || d->companion != CompanionKind::None);

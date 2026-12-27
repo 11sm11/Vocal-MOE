@@ -43,17 +43,17 @@ detail::DeviceAnswer Session::Impl::compare_device_answer(Opening & o) {
         ref.open_widest_first = true;
     } else {
         // The reference runs the same adapter, or the two sides would differ by it.
-        auto ref_lora = std::make_shared<llama_adapter_lora *>(nullptr);
+        auto ref_lora = std::make_shared<std::vector<llama_adapter_lora *>>();
         ref = detail::held_answer_reference(
             [this, &host, &load_error, ref_lora]() -> llama_model * {
                 Opening ho{host, load_error, nullptr, nullptr, nullptr};
                 llama_model * m = nullptr;
                 if (!load_model(ho, &m)) return nullptr;
-                if (detail::load_lora_adapter(m, host.lora, *ref_lora, load_error)) return m;
+                if (detail::load_lora_adapters(m, host.lora, *ref_lora, load_error)) return m;
                 llama_model_free(m);
                 return nullptr;
             },
-            [&host, ref_lora](llama_context * c) { detail::apply_lora_adapter(c, *ref_lora, host.lora.scale); },
+            [&host, ref_lora](llama_context * c) { detail::apply_lora_adapters(c, *ref_lora, host.lora); },
             detail::to_ggml_type(type_k), detail::to_ggml_type(type_v), host.n_threads,
             host.n_threads_batch > 0 ? host.n_threads_batch : host.n_threads);
     }

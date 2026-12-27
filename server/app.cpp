@@ -316,13 +316,15 @@ json App::models_object() {
         {"hf_cache", unlisted_hf_cache()}};
     // An adapter is used only where the person chooses it: the setting that names one, and whether it
     // names this file, so a list offers the choice without knowing the parameter.
-    const std::string chosen_lora = store.config().lora.file;
+    const std::vector<LoraEntry> chosen_loras = store.config().lora.entries();
     for (json & m : o["local"]) {
         if (m.value("role", "") != file_role_name(FileRole::Adapter)) continue;
-        std::error_code ec;
-        const bool used =
-            !chosen_lora.empty() && fs::equivalent(fs::u8path(chosen_lora), fs::u8path(m.value("path", "")), ec);
-        m["setting"] = {{"key", param_key::lora}, {"chosen", used && !ec}};
+        bool chosen = false;
+        for (const LoraEntry & e : chosen_loras) {
+            std::error_code ec;
+            if (fs::equivalent(fs::u8path(e.file), fs::u8path(m.value("path", "")), ec) && !ec) chosen = true;
+        }
+        m["setting"] = {{"key", param_key::lora}, {"chosen", chosen}};
     }
     // The models loaded here, newest first (paths as the listing spells them).
     json recent = json::array();

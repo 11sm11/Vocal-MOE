@@ -406,9 +406,13 @@ void probe_paired_files(const RunConfig & cfg, ModelProfile & model) {
         if (!ec) model.projector_bytes = (uint64_t) proj_size;
     }
     if (cfg.lora.enabled()) {
-        std::error_code ec;
-        const auto lora_size = std::filesystem::file_size(cfg.lora.file, ec);
-        if (!ec) model.adapter_bytes = (uint64_t) lora_size;
+        uint64_t total = 0;
+        for (const LoraEntry & e : cfg.lora.entries()) {
+            std::error_code ec;
+            const auto lora_size = std::filesystem::file_size(std::filesystem::u8path(e.file), ec);
+            if (!ec) total += (uint64_t) lora_size;
+        }
+        model.adapter_bytes = total;
     }
 }
 

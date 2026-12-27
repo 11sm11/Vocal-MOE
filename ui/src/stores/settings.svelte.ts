@@ -17,6 +17,11 @@ class SettingsStore {
     return this.queue({ values: { [key]: value } }, [key]);
   }
 
+  /** Saves several values together. */
+  setMany(values: Record<string, ParamValue>): Promise<void> {
+    return this.queue({ values }, Object.keys(values));
+  }
+
   /** Removes the person's value for each key: the row falls back to the plan's value, else the default. */
   async reset(...keys: string[]): Promise<void> {
     if (keys.length) await this.queue({ reset: keys }, keys);

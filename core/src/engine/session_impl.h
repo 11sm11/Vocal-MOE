@@ -145,7 +145,7 @@ struct Session::Impl {
     // file and its buffers back the rebound expert tensors, so it must be shut down before
     // the context and model are freed. The destructor does that explicitly.
     std::unique_ptr<llama_model, void (*)(llama_model *)> model{nullptr, llama_model_free};
-    llama_adapter_lora * lora = nullptr; // the adapter of cfg.lora, owned by `model`; null without one
+    std::vector<llama_adapter_lora *> lora; // the adapters of cfg.lora, owned by the model; empty without any
     std::unique_ptr<llama_context, void (*)(llama_context *)> ctx{nullptr, llama_free};
     // Fills ctx's device expert cache in place; reset before ctx, its lanes may be writing the slots.
     std::unique_ptr<CacheFill> cache_fill;

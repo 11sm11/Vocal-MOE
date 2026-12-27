@@ -81,6 +81,32 @@ int main(int argc, char ** argv) {
         check(answer(overlap, "streamed under overlap") == adapted, "streamed under overlap == held");
     }
 
+    {
+        bmoe::SessionConfig multi = config(model, "");
+        multi.lora.scaled = {{adapter, 0.25f}, {adapter, 0.75f}};
+        check(answer(multi, "two adapters") == adapted, "two adapters apply together at their own strengths");
+
+        multi.lora.scaled = {{adapter, 1.0f}, {adapter, -1.0f}};
+        check(answer(multi, "opposite adapters") == base, "opposite strengths cancel each other");
+
+        multi.lora.scaled = {{adapter, 0.0f}, {adapter, 0.0f}};
+        check(answer(multi, "two adapters at zero") == base, "multiple adapters at zero leave the model alone");
+
+        const std::string missing = adapter + ".missing";
+        multi.lora.scaled = {{adapter, 1.0f}, {missing, 1.0f}};
+        std::string err;
+        check(!bmoe::Session::open(multi, err) && err.find(missing) != std::string::npos,
+              "a missing second adapter is refused by name", err);
+
+        multi.lora.scaled = {{adapter, 1.0f}, {model, 1.0f}};
+        err.clear();
+        check(!bmoe::Session::open(multi, err) && err.find(model) != std::string::npos,
+              "an incompatible second adapter is refused by name", err);
+
+        check(answer(config(model, ""), "the model alone after adapters") == base,
+              "reopening without adapters leaves none applied");
+    }
+
     check(bmoe::probe_lora_fits(model.c_str(), adapter.c_str()), "the adapter fits its model by the files alone");
     check(!bmoe::probe_lora_fits(model.c_str(), model.c_str()), "a model is no adapter");
     if (argc > 3) {

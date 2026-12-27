@@ -112,6 +112,22 @@ static void log_answer(const RunSummary & sum, bool cancelled) {
                                       : "");
 }
 
+static std::string loaded_lora_names(const LoraConfig & lora) {
+    std::string out;
+    for (const LoraEntry & e : lora.entries()) {
+        if (!out.empty()) out += ", ";
+        out += std::filesystem::u8path(e.file).filename().u8string();
+    }
+    return out;
+}
+
+static json loaded_loras(const LoraConfig & lora) {
+    json out = json::array();
+    for (const LoraEntry & e : lora.entries())
+        out.push_back({{"path", e.file}, {"scale", e.scale}});
+    return out;
+}
+
 static void log_context_cut(int n_ctx, int asked, int given) {
     if (asked <= 0) {
         log_printf(LogLevel::Warn,
@@ -426,9 +442,8 @@ void EngineHost::start_loader(const RunConfig & effective_in, std::optional<Open
                                                 ? ""
                                                 : std::filesystem::u8path(effective.mmproj).filename().u8string()},
                               // The LoRA adapter its answers are changed by ("" without one).
-                              {"lora", effective.lora.enabled()
-                                           ? std::filesystem::u8path(effective.lora.file).filename().u8string()
-                                           : ""},
+                              {"lora", loaded_lora_names(effective.lora)},
+                              {"loras", loaded_loras(effective.lora)},
                               // What a CPU figure is read against: the compute threads, and every
                               // thread busy in a decode, the read lanes included when they run
                               // beside compute. A UI reads these instead of the parameters.

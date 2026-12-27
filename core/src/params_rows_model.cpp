@@ -74,6 +74,20 @@ void model_rows(std::vector<ParamDesc> & t) {
               {"0.25", "0.5", "0.75", "1", "1.25", "1.5"});
         t.push_back(d);
     }
+    {
+        ParamDesc d = row("lora-scaled", "LoRA adapters", G::Companions, L::Advanced,
+                          "LoRA adapters (GGUF files) applied together to the model, each at its own strength.");
+        d.type = ParamType::Text;
+        d.automatic_label = "None";
+        d.value_hint = "FNAME:SCALE,...";
+        d.get = [](const RunConfig & c) { return format_lora_scaled(c.lora.scaled); };
+        d.set = [](RunConfig & c, const std::string & v, std::string & err) {
+            return parse_lora_scaled(v, c.lora.scaled, err);
+        };
+        d.details = "Repeat --lora-scaled for each adapter, or separate them with commas; without a strength an "
+                    "adapter is applied at 1. An adapter works only with the model it was made for.";
+        t.push_back(d);
+    }
 }
 
 // ── generation ─────────────────────────────────────────────────────────────────────────────────────

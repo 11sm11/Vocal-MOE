@@ -95,6 +95,21 @@ public:
     ModelFolders model_folders() const;
     void set_model_folders(ModelFolders f); // persists
 
+    // Named full model setups, and the one each model opens with. Kept in settings.json beside the
+    // model settings. The model itself and app-wide preferences are never part of a saved plan.
+    json saved_plans() const;
+    // Saves the given setup under name and assigns it to the current model. Returns an error or "".
+    std::string save_plan(const std::string & name, const RunConfig & cfg, bool overwrite);
+    std::string delete_saved_plan(const std::string & name);
+    // Empty plan: None.
+    std::string select_saved_plan(const std::string & model, const std::string & name);
+    bool has_saved_plan() const;
+    // What saving now would keep: the current setup, with a measured plan where one is given and no
+    // saved plan is in force.
+    RunConfig snapshot_for_save(const std::map<std::string, std::string> * measured) const;
+    // The wizard's Apply, while saved plans are in use: its values become changes to this model's setup.
+    void apply_wizard_to_saved(const std::map<std::string, std::string> & values);
+
     // The models loaded here, newest first, at most k_recent_models: what a model list shows first
     // when it is folded. One small write a load, never a turn's.
     static constexpr size_t k_recent_models = 6;
@@ -107,6 +122,9 @@ private:
     RunConfig operator_config_locked() const;
     bool plan_in_force_locked(const RunConfig & operator_config) const;
     void save_locked() const;
+    bool persist_locked(std::string & err) const;
+    const json * saved_plan_locked(const std::string & model) const;
+    void overlay_saved_locked(RunConfig & c) const;
 
     mutable std::mutex m_;
     const RunConfig defaults_;
@@ -120,6 +138,12 @@ private:
     bool launch_auto_plan_ = false;
     ModelFolders folders_;
     std::vector<std::string> recent_;
+    json saved_plans_ = json::object();   // name -> {"values": {...}}
+    json model_plans_ = json::object();   // model path -> saved plan name
+    // Changes made to the current model's setup after its saved plan (or None) took effect. Kept over
+    // a reload of the same model; another model starts from its own saved plan.
+    std::string edits_model_;
+    std::map<std::string, std::string> edits_;
 };
 
 } // namespace bmoe::server

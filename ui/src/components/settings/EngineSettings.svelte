@@ -29,7 +29,18 @@
   // Every value the person set, in one list. The list is taken as the card opens: a row set or reset
   // while it is open stays where it is, so nothing moves under the person, and one just reset can be
   // set again.
-  let mine = $derived(yoursIn(params, userKeys));
+  let mine = $derived.by(() => {
+    const list = yoursIn(params, userKeys);
+    const loraKeys = ['lora', 'lora-scale', 'lora-scaled'];
+    const primary = params.find((p) => p.key === 'lora');
+    if (!primary || !params.some((p) => p.key === 'lora-scaled')) return list;
+    const out: ParamSpec[] = [];
+    for (const p of list) {
+      if (!loraKeys.includes(p.key)) out.push(p);
+      else if (!out.includes(primary)) out.push(primary);
+    }
+    return out;
+  });
   let listed = $state<string[]>([]);
   let yourRows = $derived(openCards[YOURS] ? params.filter((p) => listed.includes(p.key)) : mine);
   function toggle(key: string, open: boolean) {

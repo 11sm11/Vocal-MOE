@@ -12,6 +12,14 @@
   import { server } from '../../stores/server.svelte';
   import { t, tp } from '../../lib/text';
   import { setVisionChoice, visionChoice, visionOptions } from '../../lib/visionChoice';
+  import { onMount } from 'svelte';
+  import SavedPlanSelect from './SavedPlanSelect.svelte';
+  import { savedPlans } from '../../stores/savedPlans.svelte';
+  import { loraName } from '../../lib/loras';
+
+  onMount(() => {
+    savedPlans.refresh().catch(() => {});
+  });
 
   let {
     data,
@@ -90,7 +98,7 @@
             <span class="badge" title={t('models.vision.title', { file: m.projector })}>{t('models.vision')}</span>
           {/if}
           {#if r.state === 'loaded' && server.info?.model?.lora}
-            <span class="badge" title={t('models.lora.title', { file: server.info.model.lora })}>{t('models.lora')}</span>
+            <span class="badge" title={t('models.lora.title', { file: server.info.model.loras?.map((e) => loraName(e.path) + ' (' + e.scale + ')').join(', ') || server.info.model.lora })}>{t('models.lora')}</span>
           {/if}
         {/if}
         {#if e?.added}<span class="badge" title={t('models.added.title')}>{t('models.added')}</span>{/if}
@@ -125,6 +133,7 @@
             {#each options as o (o.value)}<option value={o.value} selected={o.value === visionChoice(m.path)}>{o.label}</option>{/each}
           </select>
         </label>
+        <SavedPlanSelect model={m.path} />
       {/if}
     </div>
     <div class="actions">

@@ -1051,8 +1051,17 @@ object Engine {
     }
 
     /** Uses a companion file that is used only where it is chosen, or stops using it: the next load reads it. */
-    suspend fun toggleCompanion(m: LocalModel): Result<Unit> =
-        (if (m.chosen) setConfig(emptyMap(), listOf(m.settingKey)) else setConfig(mapOf(m.settingKey to m.path))).map { refreshModels() }
+    suspend fun toggleCompanion(m: LocalModel): Result<Unit> {
+        if (m.settingKey == "lora") {
+            val current = withContext(Dispatchers.IO) { catching { ConfigState.of(api.config()) } }
+            val cfg = current.getOrElse { return Result.failure(it) }
+            if (cfg.values.containsKey("lora-scaled")) {
+                val values = catching { Loras.toggle(cfg, m.path, m.chosen) }.getOrElse { return Result.failure(it) }
+                return setConfig(values).map { refreshModels() }
+            }
+        }
+        return (if (m.chosen) setConfig(emptyMap(), listOf(m.settingKey)) else setConfig(mapOf(m.settingKey to m.path))).map { refreshModels() }
+    }
 
     // ── a model from a Hugging Face repository (data/HfRepo.kt) ──
     suspend fun hfSearch(query: String, token: String): Result<HfSearch> = withContext(Dispatchers.IO) {

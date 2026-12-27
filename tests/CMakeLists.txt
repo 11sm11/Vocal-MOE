@@ -163,6 +163,10 @@ if(TARGET bmoe_server_core)
                                                         BMOE_SOURCES_PATH="${CMAKE_SOURCE_DIR}/catalog/sources.json")
     add_test(NAME server_logic COMMAND bmoe_server_test)
 
+    add_executable(bmoe_multi_lora_test multi_lora_test.cpp)
+    target_link_libraries(bmoe_multi_lora_test PRIVATE bmoe_server bmoe_frontend)
+    add_test(NAME multi_lora COMMAND bmoe_multi_lora_test)
+
     # The desktop app's server side: the signed release feed, backend packs, archives that would
     # leave their folder, the local-only routes, and the modules loaded from the pack folders. No
     # network, no driver; the install case runs the system's tar.

@@ -6,6 +6,8 @@ import type { LibraryRow } from '../lib/library';
 import type { CatalogEntry, DiscoveredModel, LocalModel, ModelsResponse } from '../lib/types';
 import { advisor } from './advisor.svelte';
 import { server } from './server.svelte';
+import { settings } from './settings.svelte';
+import { configuredLoras, loraName, loraUpdate, type LoraEntry } from '../lib/loras';
 
 class Library {
   data = $state<ModelsResponse | null>(null);
@@ -112,9 +114,22 @@ export class LibraryActions {
     const setting = m.setting;
     if (!setting) return;
     void this.run(`use:${m.path}`, async () => {
-      server.setConfig(
-        await api.updateConfig(setting.chosen ? { reset: [setting.key] } : { values: { [setting.key]: m.path } }),
-      );
+      if (setting.key === 'lora' && server.params?.some((p) => p.key === 'lora-scaled')) {
+        await settings.flush();
+        const current = configuredLoras(server.config?.values ?? {});
+        let next: LoraEntry[];
+        if (setting.chosen) {
+          const exact = current.some((e) => e.path === m.path);
+          next = current.filter((e) => (exact ? e.path !== m.path : loraName(e.path) !== loraName(m.path)));
+        } else {
+          next = [...current, { path: m.path, scale: 1 }];
+        }
+        server.setConfig(await api.updateConfig(loraUpdate(next)));
+      } else {
+        server.setConfig(
+          await api.updateConfig(setting.chosen ? { reset: [setting.key] } : { values: { [setting.key]: m.path } }),
+        );
+      }
       await library.refresh();
     });
   }

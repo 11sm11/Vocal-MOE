@@ -281,8 +281,8 @@ bool Session::Impl::create_contexts(Opening & o) {
     ctx_dft.reset(dc);
     // Every context over the model's weights, its own prediction head's too. A draft file is another
     // model: what it guesses is checked against this one, so it needs no adapter.
-    detail::apply_lora_adapter(c, lora, cfg.lora.scale);
-    if (!model_dft) detail::apply_lora_adapter(dc, lora, cfg.lora.scale);
+    detail::apply_lora_adapters(c, lora, cfg.lora);
+    if (!model_dft) detail::apply_lora_adapters(dc, lora, cfg.lora);
     // Decode and prefill get their own counts. They are different workloads: prefill is compute-bound
     // and scales with cores, a streamed decode waits on flash. 0 means "the same", which is what
     // every caller got before this existed.

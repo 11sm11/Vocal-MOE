@@ -414,6 +414,17 @@ FlagResult apply_flag(RunConfig & cfg, const char * arg, const char * value) {
             }
             r.consumed_value = true;
             std::string err;
+            if (d.key == "lora-scaled") {
+                std::vector<LoraEntry> added;
+                if (!parse_lora_scaled(value, added, err)) {
+                    r.error = a + " " + err;
+                } else if (std::string(value).empty()) {
+                    cfg.lora.scaled.clear();
+                } else {
+                    cfg.lora.scaled.insert(cfg.lora.scaled.end(), added.begin(), added.end());
+                }
+                return r;
+            }
             if (!d.set(cfg, value, err)) r.error = a + " " + err;
             return r;
         }
@@ -455,6 +466,10 @@ std::vector<std::string> to_args(const RunConfig & cfg) {
     for (const ParamDesc & d : params()) {
         const std::string v = d.get(cfg);
         if (v == d.get(base)) continue;
+        if (d.key == "lora-scaled") {
+            for (const LoraEntry & e : cfg.lora.scaled) spell(d, format_lora_entry(e), out);
+            continue;
+        }
         // A value no flag can express is the default, so it cannot differ from base; the case is
         // unreachable and the tests would catch a new one.
         spell(d, v, out);

@@ -99,6 +99,8 @@ export interface ModelInfo {
   projector?: string;
   /** The LoRA adapter file that changes its answers, "" without one. */
   lora?: string;
+  /** Every LoRA adapter the loaded model uses, with its strength. */
+  loras?: { path: string; scale: number }[];
   /** What a CPU figure is read against: compute threads, and every thread busy in a decode. */
   compute_threads: number;
   busy_threads: number;

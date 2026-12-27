@@ -5,6 +5,7 @@
 #include "http_reply.h"
 #include "plan_view.h"
 
+#include <algorithm>
 #include <filesystem>
 
 namespace fs = std::filesystem;
@@ -171,6 +172,68 @@ void register_plan_routes(httplib::Server & svr, App & app) {
         send_json(res, app.host.info(), 202);
     });
 
+    // Saved setups: the full model settings under a name, and which model opens with which.
+    svr.Get("/api/saved-plans", [&](const httplib::Request &, httplib::Response & res) {
+        send_json(res, app.store.saved_plans());
+    });
+
+    svr.Post("/api/saved-plans", [&](const httplib::Request & req, httplib::Response & res) {
+        json body;
+        if (!parse_body(req, res, body)) return;
+        if (!body.contains("name") || !body["name"].is_string())
+            return send_error(res, 400, "name must be a string");
+        std::string name = body["name"].get<std::string>();
+        const std::string ws = std::string({char(32), char(9), char(13), char(10)});
+        const size_t first = name.find_first_not_of(ws);
+        const size_t last = name.find_last_not_of(ws);
+        name = first == std::string::npos ? "" : name.substr(first, last - first + 1);
+        if (name.empty()) return send_error(res, 400, "a saved plan needs a name");
+        if (body.contains("overwrite") && !body["overwrite"].is_boolean())
+            return send_error(res, 400, "overwrite must be a boolean");
+        const bool overwrite = body.value("overwrite", false);
+
+        std::lock_guard<std::mutex> load(app.load_m);
+        const PlanOutcome p = app.plan_to_change();
+        RunConfig cfg = app.store.snapshot_for_save(p.ok ? &p.values : nullptr);
+        if (body.contains("model") && (!body["model"].is_string() || body["model"].get<std::string>() != cfg.model_path))
+            return send_error(res, 409, "the current model changed; open its plan again");
+        const json existing = app.store.saved_plans()["plans"];
+        if (!overwrite && std::find(existing.begin(), existing.end(), json(name)) != existing.end())
+            return send_error(res, 409, "a saved plan with this name already exists", "exists");
+        const std::string err = app.store.save_plan(name, cfg, overwrite);
+        if (!err.empty()) return send_error(res, 400, err);
+        app.publish_config();
+        send_json(res, app.store.saved_plans());
+    });
+
+    svr.Post("/api/saved-plans/select", [&](const httplib::Request & req, httplib::Response & res) {
+        json body;
+        if (!parse_body(req, res, body)) return;
+        if (!body.contains("model") || !body["model"].is_string() || !body.contains("plan") ||
+            !body["plan"].is_string())
+            return send_error(res, 400, "model and plan must be strings");
+        json model;
+        std::string why;
+        if (!app.model_path_for(req, body["model"], model, why))
+            return send_error(res, 403, why, "outside_models_dir");
+        const std::string err =
+            app.store.select_saved_plan(model.get<std::string>(), body["plan"].get<std::string>());
+        if (!err.empty()) return send_error(res, 400, err);
+        app.publish_config();
+        send_json(res, app.store.saved_plans());
+    });
+
+    svr.Post("/api/saved-plans/delete", [&](const httplib::Request & req, httplib::Response & res) {
+        json body;
+        if (!parse_body(req, res, body)) return;
+        if (!body.contains("name") || !body["name"].is_string())
+            return send_error(res, 400, "name must be a string");
+        const std::string err = app.store.delete_saved_plan(body["name"].get<std::string>());
+        if (!err.empty()) return send_error(res, 400, err);
+        app.publish_config();
+        send_json(res, app.store.saved_plans());
+    });
+
     svr.Post("/api/plan/apply", [&](const httplib::Request & req, httplib::Response & res) {
         // `{"load": true}` also opens the model on the plan: the one place that decides whether
         // applying needs a load, for every UI (the plan's model is not the open one, or a value the
@@ -190,6 +253,7 @@ void register_plan_routes(httplib::Server & svr, App & app) {
         {
             std::lock_guard<std::mutex> lk(app.plan_m);
             app.store.apply_plan(p.values, p.decisions, p.body.value("model", ""));
+            app.store.apply_wizard_to_saved(p.values);
             app.applied_plan = p;
         }
         json cfg = app.config_object();

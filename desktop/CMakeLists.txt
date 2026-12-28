@@ -148,6 +148,7 @@ if(WIN32)
                     ${CMAKE_CURRENT_SOURCE_DIR}/tools_server.cpp /Fo${BMOE_TS_OBJ}
             DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools_server.cpp ${CMAKE_CURRENT_SOURCE_DIR}/tools_server.h
                     ${CMAKE_CURRENT_SOURCE_DIR}/webview_fetch.h
+                    ${CMAKE_CURRENT_SOURCE_DIR}/html_text.h
             COMMENT "clang-cl tools_server.cpp"
             VERBATIM)
         set_source_files_properties(${BMOE_TS_OBJ} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)

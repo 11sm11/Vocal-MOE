@@ -239,16 +239,19 @@ bool browser_url_allowed(const std::string & url) {
     return true;
 }
 
-bool browser_url_public(const std::string & url) {
-    if (!browser_url_allowed(url)) return false;
-    std::string host;
-    split_url(url, host);
+namespace {
+enum class HostResolution { Public, Private, Unresolved };
+
+HostResolution resolve_host(const std::string & host) {
     addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
     addrinfo * res = nullptr;
-    if (getaddrinfo(host.c_str(), nullptr, &hints, &res) != 0) return false;
-    bool ok = res != nullptr;
+    if (getaddrinfo(host.c_str(), nullptr, &hints, &res) != 0 || !res) {
+        if (res) freeaddrinfo(res);
+        return HostResolution::Unresolved;
+    }
+    bool ok = true;
     for (addrinfo * a = res; a && ok; a = a->ai_next) {
         if (a->ai_family == AF_INET) {
             const auto * s = reinterpret_cast<const sockaddr_in *>(a->ai_addr);
@@ -260,8 +263,31 @@ bool browser_url_public(const std::string & url) {
             ok = false;
         }
     }
-    if (res) freeaddrinfo(res);
-    return ok;
+    freeaddrinfo(res);
+    return ok ? HostResolution::Public : HostResolution::Private;
+}
+} // namespace
+
+bool browser_url_public(const std::string & url) {
+    if (!browser_url_allowed(url)) return false;
+    std::string host;
+    split_url(url, host);
+    return resolve_host(host) == HostResolution::Public;
+}
+
+BrowserNavigation browser_navigation(const std::string & url) {
+    if (browser_url_allowed(url)) return BrowserNavigation::Allow;
+    const size_t colon = url.find(':');
+    const std::string scheme = colon == std::string::npos ? std::string() : low(url.substr(0, colon));
+    if (scheme == "http" || scheme == "https") return BrowserNavigation::Block;
+    if (scheme == "file" || scheme == "edge" || scheme == "chrome" || scheme == "chrome-extension" ||
+        scheme == "chrome-untrusted" || scheme == "edge-extension" || scheme == "devtools" ||
+        scheme == "view-source" || scheme == "filesystem")
+        return BrowserNavigation::Block;
+    if (scheme.empty()) return BrowserNavigation::Block;
+    for (unsigned char c : scheme)
+        if (!(std::isalnum(c) || c == '+' || c == '-' || c == '.')) return BrowserNavigation::Block;
+    return BrowserNavigation::Ignore;
 }
 
 BrowserWall browser_wall(int status, const std::string & url, const std::string & title, const std::string & html,
@@ -471,16 +497,47 @@ struct WebViewFetcher::Impl {
     int status = 0;
     std::string nav_url;
     std::map<std::string, bool> dns;
+    std::string blocked_url, blocked_reason;
 
-    bool allowed(const std::string & url) {
-        if (!browser_url_allowed(url)) return false;
+    HostResolution resolution(const std::string & url) {
+        if (!browser_url_allowed(url)) return HostResolution::Private;
         std::string host;
         split_url(url, host);
         const auto it = dns.find(host);
-        if (it != dns.end()) return it->second;
-        const bool ok = browser_url_public(url);
-        dns.emplace(host, ok);
-        return ok;
+        if (it != dns.end()) return it->second ? HostResolution::Public : HostResolution::Private;
+        const HostResolution r = resolve_host(host);
+        // Do not cache transient DNS failures; the next request resolves the host again.
+        if (r != HostResolution::Unresolved) dns.emplace(host, r == HostResolution::Public);
+        return r;
+    }
+
+    bool allowed(const std::string & url) { return resolution(url) != HostResolution::Private; }
+
+    std::string block_reason(const std::string & url) {
+        const size_t colon = url.find(':');
+        const std::string scheme = colon == std::string::npos ? std::string() : low(url.substr(0, colon));
+        if (scheme != "http" && scheme != "https") return "non-http(s) address";
+        if (!browser_url_allowed(url)) return "local, private, or invalid address";
+        return "host resolves to a local or private address";
+    }
+
+    void block(const std::string & url) {
+        if (blocked) return;
+        blocked = true;
+        blocked_url = url;
+        blocked_reason = block_reason(url);
+    }
+
+    std::string blocked_error() const {
+        std::string url = blocked_url;
+        for (char & c : url)
+            if ((unsigned char) c < 0x20 || (unsigned char) c == 0x7f) c = ' ';
+        if (url.size() > 300) {
+            size_t n = 300;
+            while (n > 0 && ((unsigned char) url[n] & 0xc0) == 0x80) --n;
+            url = url.substr(0, n) + "...";
+        }
+        return "The page tried to navigate to a blocked address: " + url + " (" + blocked_reason + ").";
     }
 
     void resize() {
@@ -624,9 +681,18 @@ struct WebViewFetcher::Impl {
                 nav_id = id;
                 return S_OK;
             }
-            if (!active || blanking || !allowed(url)) {
+            if (!active || blanking) {
                 args->put_Cancel(TRUE);
-                if (active && !blanking) blocked = true;
+                return S_OK;
+            }
+            const BrowserNavigation kind = browser_navigation(url);
+            if (kind == BrowserNavigation::Ignore) {
+                args->put_Cancel(TRUE);
+                return S_OK;
+            }
+            if (kind == BrowserNavigation::Block || !allowed(url)) {
+                args->put_Cancel(TRUE);
+                block(url);
                 return S_OK;
             }
             nav_id = id;
@@ -785,9 +851,18 @@ struct WebViewFetcher::Impl {
               if (!root) return null;
               let html = root.outerHTML;
               if (html.length > 3000000) html = html.slice(0, 3000000);
-              const text = document.body ? document.body.innerText : "";
+              let text = "";
+              const main = document.querySelectorAll('main, article, [role="main"]');
+              for (const element of main) {
+                const candidate = element.innerText || "";
+                if (candidate.trim().length >= 300) {
+                  text = candidate;
+                  break;
+                }
+              }
+              if (!text && document.body) text = document.body.innerText || "";
               return {url: location.href, title: document.title || "", html: html,
-                      text: text.slice(0, 20000), ready: document.readyState};
+                      text: text.slice(0, 40000), ready: document.readyState};
             })())JS";
         if (FAILED(view->ExecuteScript(script, cb.get()))) return out;
         const auto end = std::min(deadline, Clock::now() + 3s);
@@ -846,8 +921,13 @@ struct WebViewFetcher::Impl {
             return out;
         }
         dns.clear();
+        blocked = false;
+        blocked_url.clear();
+        blocked_reason.clear();
         if (!allowed(url)) {
-            out.error = "The browser only reads public http and https pages.";
+            block(url);
+            out.error = blocked_error();
+            out.final_error = true;
             return out;
         }
         const auto deadline = Clock::now() + 20s;
@@ -954,7 +1034,7 @@ struct WebViewFetcher::Impl {
             out.error = "Web fetch was cancelled.";
             out.final_error = true;
         } else if (blocked) {
-            out.error = "The page tried to navigate to a blocked address.";
+            out.error = blocked_error();
             out.final_error = true;
         } else if (crashed) {
             out.error = "The WebView2 browser stopped unexpectedly.";
@@ -977,13 +1057,15 @@ struct WebViewFetcher::Impl {
         } else if (status >= 400) {
             out.error = "HTTP " + std::to_string(status) + " from " + snap.url;
         } else if (!allowed(snap.url)) {
-            out.error = "The page tried to navigate to a blocked address.";
+            block(snap.url);
+            out.error = blocked_error();
             out.final_error = true;
         } else {
             out.ok = true;
             out.url = snap.url;
             out.title = snap.title;
             out.html = std::move(snap.html);
+            out.text = std::move(snap.text);
         }
         clear_page();
         return out;

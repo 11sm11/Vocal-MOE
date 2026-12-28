@@ -1,4 +1,5 @@
 #include "webview_fetch.h"
+#include "html_text.h"
 
 #include <cstdio>
 #include <string>
@@ -84,6 +85,69 @@ int main() {
     check(browser_wall(200, page, "Hello", "<p>Hello</p>", "Hello") == BrowserWall::None, "ordinary short page");
     check(needs_browser_fallback(401, "text/html", "<form><input type='password'></form>", "Sign in"),
           "fallback for HTTP 401 login page");
+
+
+    {
+        using html_text::html_to_text;
+        const std::string html =
+            "<html><HEAD><TITLE>Brake\npads &amp; shoes</TITLE>"
+            "<SCRIPT type=\"text/javascript\">\nconst a = '<main>hidden</main>';\n<!-- hidden comment -->\n</SCRIPT >"
+            "<style media=\"all\">\nbody { color: red; }\n</style></HEAD>"
+            "<body><!-- first\nsecond -->"
+            "<header>Header</header><p data-x=\"a > b\">Visible product</p>"
+            "<nav><nav>inner</nav>outer menu</nav>"
+            "<svg><svg><text>inner svg</text></svg><text>outer svg</text></svg>"
+            "<svg/><p>After svg</p></body></html>";
+        const auto t = html_to_text(html);
+        check(t.title == "Brake pads & shoes", "multiline title");
+        check(t.body == "Header\nVisible product\nAfter svg", "multiline scripts, styles, comments and nested blocks removed: " + t.body);
+
+        std::string blocks;
+        for (const char * name : {"script", "style", "noscript", "svg", "template", "iframe", "head", "nav", "footer",
+                                  "aside", "form", "button", "select", "canvas"})
+            blocks += std::string("<") + name + ">\nhidden\n</" + name + ">";
+        check(html_to_text(blocks + "<p>kept</p>").body == "kept", "all excluded block types");
+
+        check(html_to_text("<p>Before</p><script>\nleaked();\n").body == "Before", "unclosed script");
+        check(html_to_text("<p>Before</p><style>\n.a {}\n").body == "Before", "unclosed style");
+        check(html_to_text("<p>Before</p><!-- unclosed\ncomment").body == "Before", "unclosed comment");
+        check(html_to_text("<head><meta charset=\"utf-8\"><body><p>Body</p></body>").body == "Body", "unclosed head");
+        check(html_to_text("<p>Before</p><nav><p>After</p>").body == "Before\nAfter", "unclosed navigation wrapper");
+
+        const std::string content = std::string(300, 'x') + "\n" + std::string(300, 'y');
+        const auto main = html_to_text("<p>Outside</p><main><p>" + content +
+                                       "</p><article><p>Nested article</p></article></main><p>Outside end</p>");
+        check(main.body == content + "\nNested article", "multiline main extraction");
+        const auto nested = html_to_text("<article><p>" + content +
+                                         "</p><article>Inner</article><p>End of outer</p></article><p>Outside</p>");
+        check(nested.body == content + "\nInner\nEnd of outer", "nested article extraction");
+
+        std::string big = "<html><body><script>\n";
+        for (int i = 0; i < 10000; ++i) big += "window.value = " + std::to_string(i) + ";\n";
+        big += "</script><div id=\"root\"></div></body></html>";
+        const auto cleaned = html_to_text(big);
+        check(cleaned.body.empty(), "large multiline script removed");
+        check(needs_browser_fallback(200, "text/html", big, cleaned.body), "cleaned script-only page triggers browser");
+        check(html_text::normalize_page_text("  First\t line \r\n\r\n\r\nSecond\u00a0line\n") == "First line\n\nSecond line",
+              "rendered text whitespace normalization");
+    }
+
+    for (const char * url : {
+             "https://www.oreillyauto.com/shop/b/brakes/brake-pads---shoes/brake-pads/a99314144bb6",
+             "https://www.oreillyauto.com/shop/b/brakes/brake-pads---shoes/brake-pads/a99314144bb6?q=brake%20pads&next=http%3A%2F%2Flocalhost%2F#details",
+             "https://www.oreillyauto.com:443/shop/search?filter=a@b&x=[1,2]#/localhost",
+             "https://www.oreillyauto.com/shop/a%2Fb/c%3Fd?redirect=https://example.com/"}) {
+        check(browser_url_allowed(url), std::string("deep product URL allowed: ") + url);
+        check(browser_navigation(url) == BrowserNavigation::Allow, std::string("deep product navigation allowed: ") + url);
+    }
+    for (const char * url : {"about:blank", "about:srcdoc", "javascript:void(0)", "blob:https://example.com/123",
+                             "data:text/html,hello", "mailto:info@example.com", "tel:+15555550100",
+                             "intent://open#Intent;scheme=example;end", "oreillyauto://product/123"})
+        check(browser_navigation(url) == BrowserNavigation::Ignore, std::string("secondary navigation ignored: ") + url);
+    for (const char * url : {"file:///C:/Windows/win.ini", "edge://settings", "chrome://settings", "http://localhost/",
+                             "http://127.0.0.1:8080/", "http://[::1]/", "http://192.168.0.1/", "http://10.0.0.1/",
+                             "http://169.254.169.254/", "http://2130706433/"})
+        check(browser_navigation(url) == BrowserNavigation::Block, std::string("dangerous navigation blocked: ") + url);
 
 #ifndef _WIN32
     WebViewFetcher f("");

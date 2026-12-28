@@ -883,7 +883,8 @@ json Agent::run_tool(Run & run, const json & conv, const ChatToolCall & call, co
         std::string text;
         const bool ok = d_.mcp->call(mcp_tool->second.server, mcp_tool->second.name, args, text,
                                      [&run] { return run.stop.load(); });
-        o = {ok, ok ? (text.empty() ? "(no output)" : text) : "Error: " + text, "", ""};
+        o = {ok, ok ? (text.empty() ? "(no output)" : text)
+                          : text.compare(0, 6, "Error:") == 0 ? text : "Error: " + text, "", ""};
     } else if (call.name == "read_file")
         o = read_file(ws, args);
     else if (call.name == "file_glob_search")

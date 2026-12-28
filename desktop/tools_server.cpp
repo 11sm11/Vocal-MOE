@@ -1,5 +1,6 @@
 #include "tools_server.h"
 #include "webview_fetch.h"
+#include "html_text.h"
 
 #include "bmoe/version.h"
 
@@ -9,13 +10,24 @@
 #define SUBPROCESS_HAVE_CWD 0
 #include "sheredom/subprocess.h"
 
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#endif
 extern "C" {
 #include "../third_party/quickjs/quickjs.h"
 }
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <winsock2.h>
 #include <windows.h>
 #include <ws2tcpip.h>
@@ -383,144 +395,15 @@ Page http_request(const Request & r) {
 
 // ---------------------------------------------------------------- HTML to text
 
-std::string utf8_cp(unsigned cp) {
-    std::string o;
-    if (cp == 0 || cp > 0x10FFFF) return {};
-    if (cp < 0x80) o += (char) cp;
-    else if (cp < 0x800) {
-        o += (char) (0xC0 | (cp >> 6));
-        o += (char) (0x80 | (cp & 0x3F));
-    } else if (cp < 0x10000) {
-        o += (char) (0xE0 | (cp >> 12));
-        o += (char) (0x80 | ((cp >> 6) & 0x3F));
-        o += (char) (0x80 | (cp & 0x3F));
-    } else {
-        o += (char) (0xF0 | (cp >> 18));
-        o += (char) (0x80 | ((cp >> 12) & 0x3F));
-        o += (char) (0x80 | ((cp >> 6) & 0x3F));
-        o += (char) (0x80 | (cp & 0x3F));
-    }
-    return o;
-}
-
 constexpr std::regex::flag_type kIC = std::regex::ECMAScript | std::regex::icase;
-
-std::string decode_entities(const std::string & s) {
-    static const std::regex re("&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z]{2,8});");
-    static const std::map<std::string, std::string> named = {
-        {"amp", "&"}, {"lt", "<"}, {"gt", ">"}, {"quot", "\""}, {"apos", "'"}, {"nbsp", " "}, {"ndash", "–"},
-        {"mdash", "—"}, {"hellip", "…"}, {"lsquo", "‘"}, {"rsquo", "’"}, {"ldquo", "“"},
-        {"rdquo", "”"}, {"laquo", "«"}, {"raquo", "»"}, {"copy", "©"}, {"reg", "®"},
-        {"trade", "™"}, {"deg", "°"}, {"middot", "·"}, {"bull", "•"}, {"euro", "€"},
-        {"pound", "£"}, {"times", "×"}, {"eacute", "é"}, {"egrave", "è"}, {"aacute", "á"},
-        {"oacute", "ó"}, {"uuml", "ü"}, {"ouml", "ö"}, {"auml", "ä"}};
-    std::string o;
-    auto last = s.cbegin();
-    for (auto it = std::sregex_iterator(s.cbegin(), s.cend(), re); it != std::sregex_iterator(); ++it) {
-        o.append(last, (*it)[0].first);
-        const std::string e = (*it)[1].str();
-        std::string rep = (*it)[0].str();
-        try {
-            if (e[0] == '#' && (e[1] == 'x' || e[1] == 'X')) {
-                std::string u = utf8_cp((unsigned) std::stoul(e.substr(2), nullptr, 16));
-                if (!u.empty()) rep = u;
-            } else if (e[0] == '#') {
-                std::string u = utf8_cp((unsigned) std::stoul(e.substr(1)));
-                if (!u.empty()) rep = u;
-            } else {
-                auto n = named.find(e);
-                if (n != named.end()) rep = n->second;
-            }
-        } catch (...) {
-        }
-        o += rep;
-        last = (*it)[0].second;
-    }
-    o.append(last, s.cend());
-    return o;
-}
-
-std::string rx_replace(const std::string & s, const std::regex & re, const std::string & with) {
-    return std::regex_replace(s, re, with);
-}
-
-// Spaces, tabs, nbsp and zero-width spaces collapsed to one space.
-std::string collapse_spaces(const std::string & s) {
-    std::string o;
-    bool in = false;
-    for (size_t i = 0; i < s.size();) {
-        const unsigned char c = (unsigned char) s[i];
-        size_t len = 1;
-        bool space = c == ' ' || c == '\t';
-        if (s.compare(i, 2, " ") == 0) { space = true; len = 2; }
-        else if (s.compare(i, 3, "​") == 0) { space = true; len = 3; }
-        if (space) {
-            if (!in) o += ' ';
-            in = true;
-        } else {
-            o.append(s, i, len);
-            in = false;
-        }
-        i += len;
-    }
-    return o;
-}
-
-std::string inline_text(const std::string & html) {
-    static const std::regex tag("<[^>]+>");
-    std::string s = rx_replace(html, tag, "");
-    std::string t;
-    for (char c : s) t += c == '\n' ? ' ' : c;
-    return trim(collapse_spaces(decode_entities(t)));
-}
-
-struct Text {
-    std::string title, body;
-};
-
-Text html_to_text(const std::string & html) {
-    static const std::regex title_re("<title[^>]*>(.*?)</title>", kIC);
-    static const std::regex main_re("<(main|article)\\b[^>]*>(.*?)</\\1\\s*>", kIC);
-    static const std::regex comment_re("<!--.*?-->", std::regex::ECMAScript);
-    static const std::regex drop_re(
-        "<(script|style|noscript|svg|template|iframe|head|nav|footer|aside|form|button|select|canvas)\\b[^>]*>.*?</\\1\\s*>", kIC);
-    static const std::regex break_re(
-        "<(br|hr|/p|/div|/li|/h[1-6]|/tr|/section|/article|/header|/blockquote|/pre|/table|/ul|/ol|/dd|/dt)\\b[^>]*>", kIC);
-    static const std::regex item_re("<li\\b[^>]*>", kIC);
-    static const std::regex head_re("<h[1-6]\\b[^>]*>", kIC);
-    static const std::regex cell_re("</t[dh]\\s*>", kIC);
-    static const std::regex tag_re("<[^>]+>");
-    Text t;
-    std::smatch m;
-    if (std::regex_search(html, m, title_re)) t.title = inline_text(m[1].str());
-    std::string s = rx_replace(html, comment_re, " ");
-    if (std::regex_search(s, m, main_re)) {
-        const std::string inner = m[2].str();
-        if (inner.size() > 500) s = inner;
-    }
-    s = rx_replace(s, drop_re, " ");
-    s = rx_replace(s, break_re, "\n");
-    s = rx_replace(s, item_re, "\n- ");
-    s = rx_replace(s, head_re, "\n\n");
-    s = rx_replace(s, cell_re, " | ");
-    s = rx_replace(s, tag_re, " ");
-    s = decode_entities(s);
-    std::istringstream ls(s);
-    std::string line;
-    int blank = 0;
-    while (std::getline(ls, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        line = trim(collapse_spaces(line));
-        if (line.empty() || line == "-" || line == "|") {
-            ++blank;
-            continue;
-        }
-        if (!t.body.empty()) t.body += blank > 1 ? "\n\n" : "\n";
-        t.body += line;
-        blank = 0;
-    }
-    return t;
-}
+using html_text::utf8_cp;
+using html_text::decode_entities;
+using html_text::rx_replace;
+using html_text::collapse_spaces;
+using html_text::inline_text;
+using html_text::Text;
+using html_text::html_to_text;
+using html_text::normalize_page_text;
 
 // ---------------------------------------------------------------- results
 
@@ -1257,10 +1140,16 @@ ToolResult web_fetch(const std::string & url_in, int max_chars, WebViewFetcher *
             p.url = std::move(b.url);
             type = p.type;
             html = true;
-            extracted = html_to_text(p.body);
-            if (extracted.title.empty()) extracted.title = std::move(b.title);
+            const std::string rendered = normalize_page_text(b.text);
+            if (!rendered.empty()) {
+                extracted.title = std::move(b.title);
+                extracted.body = rendered;
+            } else {
+                extracted = html_to_text(p.body);
+                if (extracted.title.empty()) extracted.title = std::move(b.title);
+            }
         } else if (b.final_error) {
-            return {false, "Error: " + b.error};
+            return {false, starts_with(b.error, "Error:") ? b.error : "Error: " + b.error};
         }
     }
     if (p.code >= 400) return {false, "Error: HTTP " + std::to_string(p.code) + " from " + p.url};

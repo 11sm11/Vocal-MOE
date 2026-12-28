@@ -46,6 +46,16 @@ public:
     json import_tool(const std::string & text);
     json set_enabled(const std::string & name, bool on);
     json remove(const std::string & name);
+    // Updates an existing custom tool's JS code in place after validating syntax and run(args).
+    json update_code(const std::string & name, const std::string & code);
+    // Settings > Tools > MCP: manage user servers in <data>/mcp.json and upload/edit scripts.
+    json mcp_save(const json & req);
+    json mcp_enable(const std::string & name, bool on);
+    json mcp_remove(const std::string & name);
+    json mcp_upload_script(const std::string & filename, const std::string & content);
+    json mcp_open_script(const std::string & path);
+    json mcp_list() const;
+    json mcp_restore();
 
 private:
     struct Impl;

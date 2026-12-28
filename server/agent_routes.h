@@ -34,6 +34,8 @@ struct AgentRouteDeps {
     // The MCP servers' config (<data>/mcp.json): names the Windows app's tool server, whose
     // Settings > Tools bmoe-server passes on to a browser over /api/tools/*.
     std::string mcp_config_path;
+    // Reloads McpHub from mcp_config_path after Settings > Tools edits mcp.json.
+    std::function<json()> reload_mcp;
     // The data folder: holds generated_images, the images the Windows app's local image generation
     // saved, which /api/generated-images/* serves to a client on the network (Vocal MOE Remote).
     std::string data_dir;
@@ -45,5 +47,7 @@ ConnectFacts local_connect_facts(const AgentRouteDeps & deps);
 
 // `deps` must outlive the server.
 void register_agent_routes(httplib::Server & svr, const AgentRouteDeps & deps);
+// Remembers the desktop tool server named in mcp.json, for when that file later becomes malformed.
+void remember_tools_endpoint(const std::string & mcp_config_path);
 
 } // namespace bmoe::server

@@ -5,6 +5,7 @@
 // Checks are explicit (not <cassert>): the Release build defines NDEBUG, which compiles assert out.
 
 #include "app_core.h"
+#include "mcp_config.h"
 
 #include <cstdio>
 #include <filesystem>
@@ -168,10 +169,198 @@ static void launch_tests() {
     const std::string js = bridge_script();
     bool all = true;
     for (const char * n :
-         {"info", "pickFolder", "notify", "openExternal", "setPrefs", "restartServer", "newNetworkKey", "applyUpdate"})
+         {"info", "pickFolder", "notify", "openExternal", "setPrefs", "restartServer", "newNetworkKey", "applyUpdate",
+          "toolsUpdateCode", "mcpSave", "mcpEnable", "mcpDelete", "mcpUploadScript", "mcpOpenScript", "mcpList", "mcpRestore"})
         all = all && js.find(std::string("'") + n + "'") != std::string::npos;
     check(all && js.find("bmoeDesktop") != std::string::npos, "bridge: window.bmoeDesktop with every call");
     check(js_string("a\"b</script>") == "\"a\\\"b</script>\"", "js: a string literal, quotes escaped");
+}
+
+static void mcp_config_tests() {
+    using namespace bmoe::desktop::mcp;
+    const fs::path dir = fs::temp_directory_path() / "bmoe_desktop_test_mcp";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    const fs::path mcp_path = dir / "mcp.json";
+
+    // Malformed mcp.json is never wiped by write_phone_entry: original stays and no backup is made from it.
+    const std::string broken = "{ \"mcpServers\": { \"roku\": { missing comma } }";
+    {
+        std::ofstream out(mcp_path, std::ios::binary);
+        out << broken;
+    }
+    check(!write_phone_entry(mcp_path, 9001, "secret"),
+          "mcp: write_phone_entry refuses to overwrite malformed mcp.json");
+    {
+        std::ifstream in(mcp_path, std::ios::binary);
+        std::string cur((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::ifstream bak(fs::path(mcp_path.u8string() + ".bak"), std::ios::binary);
+        std::string bak_s((std::istreambuf_iterator<char>(bak)), std::istreambuf_iterator<char>());
+        check(cur == broken && bak_s.empty() && !has_valid_backup(mcp_path),
+              "mcp: malformed file kept intact and not copied to .bak");
+    }
+    std::string warn;
+    check(list_servers(mcp_path, warn).empty() && !warn.empty(),
+          "mcp: list_servers reports warning on malformed mcp.json");
+    fs::remove(mcp_path, ec);
+    fs::remove(fs::path(mcp_path.u8string() + ".bak"), ec);
+
+    // Write internal phone entry + user server CRUD, toggle, rename, and phone protection.
+    check(write_phone_entry(mcp_path, 9123, "tok"), "mcp: write_phone_entry writes phone server");
+    std::string err;
+    check(!save_server(mcp_path, {{"name", "phone"}, {"command", "python"}}, err),
+          "mcp: refuses reserved phone name");
+    check(save_server(mcp_path,
+                      {{"name", "roku"},
+                       {"command", "python"},
+                       {"args", {"C:\\Scripts\\roku_mcp.py", "--verbose"}},
+                       {"env", {{"ROKU_HOST", "192.168.1.83"}}},
+                       {"trust", "read"},
+                       {"prefix", false},
+                       {"timeout_ms", 60000}},
+                      err),
+          "mcp: save_server adds user server");
+    const ordered_json listed = list_servers(mcp_path, warn);
+    check(warn.empty() && listed.size() == 1 && listed[0]["name"] == "roku" &&
+              listed[0]["enabled"] == true && listed[0]["scriptPath"] == "C:\\Scripts\\roku_mcp.py" &&
+              listed[0]["prefix"] == false && listed[0]["trust"] == "read",
+          "mcp: list_servers excludes phone and detects script path");
+
+    // Toggle disabled: true and back.
+    check(set_server_enabled(mcp_path, "roku", false, err), "mcp: disable server");
+    check(list_servers(mcp_path, warn)[0]["enabled"] == false, "mcp: disabled server shows enabled=false");
+    check(set_server_enabled(mcp_path, "roku", true, err), "mcp: re-enable server");
+    check(list_servers(mcp_path, warn)[0]["enabled"] == true, "mcp: re-enabled server shows enabled=true");
+
+    // Rename server.
+    check(save_server(mcp_path,
+                      {{"oldName", "roku"}, {"name", "living_roku"}, {"command", "python"}, {"args", {"roku_mcp.py"}}},
+                      err),
+          "mcp: rename server");
+    const ordered_json renamed = list_servers(mcp_path, warn);
+    check(renamed.size() == 1 && renamed[0]["name"] == "living_roku", "mcp: old name removed after rename");
+
+    // Delete refuses phone, removes user server, keeps phone entry.
+    check(!delete_server(mcp_path, "phone", err), "mcp: delete refuses phone");
+    check(delete_server(mcp_path, "living_roku", err), "mcp: delete removes user server");
+    check(list_servers(mcp_path, warn).empty(), "mcp: user server list empty after delete");
+    ordered_json raw_cfg;
+    check(read_mcp_file(mcp_path, raw_cfg, err) && raw_cfg["mcpServers"].contains("phone"),
+          "mcp: phone entry preserved after user CRUD");
+
+    // Script upload sanitization.
+    std::string clean;
+    check(sanitize_script_filename("roku_mcp.py", clean, err) && clean == "roku_mcp.py",
+          "mcp: valid .py filename accepted");
+    check(!sanitize_script_filename("../evil.py", clean, err), "mcp: path traversal rejected");
+    check(!sanitize_script_filename("sub\\a.py", clean, err), "mcp: backslash rejected");
+    check(!sanitize_script_filename("malware.exe", clean, err), "mcp: disallowed extension rejected");
+    check(!sanitize_script_filename("CON.py", clean, err), "mcp: Windows reserved name rejected");
+    fs::path saved;
+    check(save_uploaded_script(dir, "demo_mcp.py", "print(1)\n", saved, err) &&
+              fs::exists(saved) && saved.filename() == "demo_mcp.py",
+          "mcp: save_uploaded_script writes script into data_dir");
+    fs::remove_all(dir, ec);
+}
+
+static void mcp_backup_tests() {
+    using namespace bmoe::desktop::mcp;
+    const fs::path dir = fs::temp_directory_path() / "bmoe_desktop_test_mcp_backup";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir, ec);
+    const fs::path p = dir / "mcp.json";
+    const fs::path bak = dir / "mcp.json.bak";
+    const auto get = [](const fs::path & f) {
+        std::ifstream in(f, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    const auto put = [](const fs::path & f, const std::string & s) {
+        std::ofstream out(f, std::ios::binary | std::ios::trunc);
+        out << s;
+    };
+    std::string err;
+
+    // Startup seeds a backup from an existing valid file (users upgrading), and replaces an invalid one.
+    const std::string initial = R"({"mcpServers":{"memory":{"command":"python","args":["memory_mcp.py"]}}})";
+    put(p, initial);
+    check(!has_valid_backup(p), "mcp backup: none before the first start");
+    check(write_phone_entry(p, 9100, "first") && get(bak) == initial && has_valid_backup(p),
+          "mcp backup: startup seeds backup from a valid mcp.json");
+    put(bak, "not json");
+    check(!has_valid_backup(p), "mcp backup: invalid backup is not offered");
+    const std::string before_restart = get(p);
+    check(write_phone_entry(p, 9100, "first") && get(bak) == before_restart && has_valid_backup(p),
+          "mcp backup: startup replaces an invalid backup with the valid config");
+    const std::string seeded = get(bak);
+    check(write_phone_entry(p, 9100, "first") && get(bak) == seeded,
+          "mcp backup: startup keeps an existing valid backup");
+
+    std::string before = get(p);
+    check(save_server(p, {{"name", "roku"}, {"command", "python"}, {"args", {"roku_mcp.py"}}}, err) && get(bak) == before,
+          "mcp backup: adding a server backs up the prior valid config");
+    before = get(p);
+    check(save_server(p, {{"oldName", "roku"}, {"name", "roku"}, {"command", "python3"}, {"args", {"roku_mcp.py"}}}, err) &&
+              get(bak) == before,
+          "mcp backup: editing a server backs up the prior valid config");
+    before = get(p);
+    check(set_server_enabled(p, "roku", false, err) && get(bak) == before,
+          "mcp backup: disabling a server backs up the prior valid config");
+    before = get(p);
+    check(delete_server(p, "roku", err) && get(bak) == before,
+          "mcp backup: deleting a server backs up the prior valid config");
+
+    const std::string saved = get(bak);
+    check(!save_server(p, {{"name", "phone"}, {"command", "python"}}, err) && get(bak) == saved,
+          "mcp backup: a refused change leaves the backup alone");
+
+    // Restore after a valid edit, keeping the current phone entry.
+    check(write_phone_entry(p, 9200, "second"), "mcp backup: phone entry changes");
+    check(restore_backup(p, err), "mcp backup: restore after a valid edit");
+    ordered_json restored = ordered_json::parse(get(p));
+    check(restored["mcpServers"].contains("roku") &&
+              restored["mcpServers"]["roku"]["command"] == "python3" &&
+              restored["mcpServers"]["roku"]["disabled"] == true,
+          "mcp backup: restore brings back the previous servers");
+    check(restored["mcpServers"]["phone"]["url"] == "http://127.0.0.1:9200/mcp" &&
+              restored["mcpServers"]["phone"]["headers"]["Authorization"] == "Bearer second",
+          "mcp backup: restore keeps the current phone entry");
+    check(get(bak) == saved, "mcp backup: restore leaves the backup unchanged");
+
+    // A manual typo: startup and edits must not touch either file.
+    const std::string broken = "{ broken";
+    put(p, broken);
+    check(!write_phone_entry(p, 9300, "third") && get(p) == broken && get(bak) == saved,
+          "mcp backup: startup with malformed config keeps both files untouched");
+    check(!write_phone_entry(p, 0, "third") && get(p) == broken && get(bak) == saved,
+          "mcp backup: stopping with malformed config keeps both files untouched");
+    check(!save_server(p, {{"name", "x"}, {"command", "python"}}, err) &&
+              !set_server_enabled(p, "memory", false, err) && !delete_server(p, "memory", err) &&
+              get(p) == broken && get(bak) == saved,
+          "mcp backup: edits to a malformed config keep both files untouched");
+
+    check(restore_backup(p, err, 9300, "third"), "mcp backup: restore after a malformed typo");
+    restored = ordered_json::parse(get(p));
+    check(restored["mcpServers"].contains("roku") && restored["mcpServers"].contains("memory") &&
+              restored["mcpServers"]["phone"]["url"] == "http://127.0.0.1:9300/mcp" &&
+              restored["mcpServers"]["phone"]["headers"]["Authorization"] == "Bearer third",
+          "mcp backup: restore from a typo writes the running phone entry");
+    check(get(bak) == saved, "mcp backup: restore from a typo leaves the backup unchanged");
+
+    // No valid backup: restore refuses and changes nothing.
+    put(p, broken);
+    put(bak, "bad backup");
+    check(!restore_backup(p, err) && !err.empty() && get(p) == broken,
+          "mcp backup: restore refuses an invalid backup");
+    fs::remove(bak, ec);
+    check(!restore_backup(p, err) && get(p) == broken, "mcp backup: restore refuses a missing backup");
+
+    // A fresh install gets a backup once the first valid config is written.
+    fs::remove(p, ec);
+    check(write_phone_entry(p, 9400, "fresh") && has_valid_backup(p) && get(bak) == get(p),
+          "mcp backup: first start creates a backup of the new config");
+    fs::remove_all(dir, ec);
 }
 
 int main() {
@@ -180,6 +369,8 @@ int main() {
     update_file_tests();
     network_key_tests();
     launch_tests();
+    mcp_config_tests();
+    mcp_backup_tests();
     if (failures) {
         std::printf("\n%d check(s) FAILED\n", failures);
         return 1;

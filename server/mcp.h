@@ -73,7 +73,10 @@ public:
     McpHub(const McpHub &) = delete;
     McpHub & operator=(const McpHub &) = delete;
 
-    bool empty() const { return servers_.empty(); }
+    bool empty() const {
+        std::lock_guard<std::mutex> lk(servers_m_);
+        return servers_.empty();
+    }
     // Every running server's tools, starting each one not yet started. A server that could not start
     // contributes none and is not tried again (its error is in describe()); one that ended after it
     // started is started again.
@@ -89,6 +92,9 @@ public:
     // [{name, command, state: "running" | "stopped" | "failed", error?, tools: [{name, description}]}],
     // starting the servers not started yet, for GET /api/agent.
     json describe();
+    // Replaces the configured servers from a freshly parsed mcp.json and ends any previous
+    // servers' programs; new servers start on demand as before.
+    void reload(std::vector<McpServerConfig> servers);
     // Ends every server's program; none starts again.
     void shutdown();
 
@@ -110,9 +116,11 @@ private:
     // DarkProof: a running http server's tools asked again, under its lock; the last list stays on
     // a failure.
     void relist(Server & s);
-    Server * find(const std::string & name);
+    std::shared_ptr<Server> find(const std::string & name);
+    std::vector<std::shared_ptr<Server>> snapshot() const;
 
-    std::vector<std::unique_ptr<Server>> servers_;
+    mutable std::mutex servers_m_;
+    std::vector<std::shared_ptr<Server>> servers_;
     StartFn start_;
     std::atomic<bool> shut_{false};
 };

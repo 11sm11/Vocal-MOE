@@ -12,6 +12,8 @@
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <mutex>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -783,7 +785,7 @@ struct ToolsEndpoint {
     std::string auth;   // the tool server's Authorization header
 };
 
-bool tools_endpoint(const std::string & mcp_config_path, ToolsEndpoint & out) {
+static bool read_tools_endpoint(const std::string & mcp_config_path, ToolsEndpoint & out) {
     if (mcp_config_path.empty()) return false;
     std::ifstream in(fs::u8path(mcp_config_path), std::ios::binary);
     if (!in) return false;
@@ -809,6 +811,37 @@ bool tools_endpoint(const std::string & mcp_config_path, ToolsEndpoint & out) {
         p["headers"]["Authorization"].is_string())
         out.auth = p["headers"]["Authorization"].get<std::string>();
     return true;
+}
+
+// The browser finds the tool server through mcp.json. While that file is malformed, use the last
+// endpoint read from it, or the last-known-good backup, so the browser can still restore it.
+bool tools_endpoint(const std::string & mcp_config_path, ToolsEndpoint & out) {
+    static std::mutex m;
+    static std::map<std::string, ToolsEndpoint> known;
+    if (read_tools_endpoint(mcp_config_path, out)) {
+        std::lock_guard<std::mutex> lk(m);
+        known[mcp_config_path] = out;
+        return true;
+    }
+    if (mcp_config_path.empty()) return false;
+    std::ifstream in(fs::u8path(mcp_config_path), std::ios::binary);
+    if (!in) return false;
+    const json cfg = json::parse(in, nullptr, false);
+    if (cfg.is_object() && (!cfg.contains("mcpServers") || cfg["mcpServers"].is_object())) return false;
+    {
+        std::lock_guard<std::mutex> lk(m);
+        const auto it = known.find(mcp_config_path);
+        if (it != known.end()) {
+            out = it->second;
+            return true;
+        }
+    }
+    return read_tools_endpoint(mcp_config_path + ".bak", out);
+}
+
+void remember_tools_endpoint(const std::string & mcp_config_path) {
+    ToolsEndpoint e;
+    tools_endpoint(mcp_config_path, e);
 }
 
 // Passes one call to the tool server. False when it could not be reached or did not answer.
@@ -863,6 +896,27 @@ void register_tools_routes(httplib::Server & svr, const AgentRouteDeps & d) {
     svr.Post("/api/tools/import", forward("/manage/import"));
     svr.Post("/api/tools/enable", forward("/manage/enable"));
     svr.Post("/api/tools/delete", forward("/manage/delete"));
+    svr.Post("/api/tools/code", forward("/manage/code"));
+    svr.Post("/api/tools/mcp/save", forward("/manage/mcp/save"));
+    svr.Post("/api/tools/mcp/enable", forward("/manage/mcp/enable"));
+    svr.Post("/api/tools/mcp/delete", forward("/manage/mcp/delete"));
+    svr.Post("/api/tools/mcp/upload", forward("/manage/mcp/upload"));
+    svr.Post("/api/tools/mcp/open-script", forward("/manage/mcp/open-script"));
+    svr.Post("/api/tools/mcp/restore", forward("/manage/mcp/restore"));
+    svr.Get("/api/tools/mcp", [&d](const httplib::Request &, httplib::Response & res) {
+        ToolsEndpoint e;
+        int status = 0;
+        std::string answer;
+        if (!tools_endpoint(d.mcp_config_path, e)) return send_error(res, 404, "this server has no Tools settings", "no_tools");
+        if (!tools_forward(e, "GET", "/manage/mcp", "", status, answer))
+            return send_error(res, 502, "the app's tool server did not answer", "tools_unreachable");
+        res.status = status;
+        res.set_content(answer, "application/json");
+    });
+    svr.Post("/api/tools/mcp/reload", [&d](const httplib::Request &, httplib::Response & res) {
+        if (!d.reload_mcp) return send_error(res, 404, "this server has no MCP reload", "no_mcp");
+        send_json(res, d.reload_mcp());
+    });
 }
 
 // Images the Windows app's local image generation saved (desktop/image_gen.h), in

@@ -1,18 +1,52 @@
-import { describe, expect, it } from 'vitest';
-import { approvalTitle, mayReach, readToolsState, TOOL_PROVIDERS } from './tools';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  approvalTitle,
+  emptyMcpDraft,
+  envToLines,
+  joinScriptAndArgs,
+  linesToEnv,
+  mayReach,
+  mcpDraftToPayload,
+  mcpDraftToRaw,
+  mcpServerToDraft,
+  mcpSummary,
+  readToolsState,
+  restoreMcpBackup,
+  splitScriptAndArgs,
+  syncDraftFromJson,
+  TOOL_PROVIDERS,
+} from './tools';
 
 const state = {
   master: true, web: true, device: true, location: false, calendar: false, clipboard: false, custom: true,
   provider: 'brave', braveKey: 'k', tavilyKey: '', searxUrl: '', running: true,
   tools: [{ name: 'gold_price', description: 'Gold', hosts: ['api.example.com'], code: 'return 1', version: 2, source: 'written by the model', enabled: false, added: 1700000000000 }],
+  mcpServers: [{
+    name: 'roku',
+    enabled: true,
+    command: 'python',
+    args: ['C:\\Scripts\\roku_mcp.py', '--port', '8060'],
+    env: { ROKU_IP: '192.168.1.83' },
+    cwd: '',
+    timeout_ms: 30000,
+    trust: 'read',
+    prefix: false,
+    url: '',
+    headers: {},
+    scriptPath: 'C:\\Scripts\\roku_mcp.py',
+    raw: { command: 'python', args: ['C:\\Scripts\\roku_mcp.py', '--port', '8060'], trust: 'read', prefix: false },
+  }],
+  mcpWarning: '',
   approval: { id: 3, tool: { name: 'gold_price', description: 'Gold', hosts: [], code: 'x', version: 1 }, origin: 'written by the model', replaces: 2 },
 };
 
 describe('tools state from the Windows app', () => {
-  it('reads the settings, saved tools and the waiting approval', () => {
+  it('reads the settings, saved tools, MCP servers and the waiting approval', () => {
     const s = readToolsState(state)!;
     expect(s.provider).toBe('brave');
     expect(s.tools[0]).toMatchObject({ name: 'gold_price', enabled: false, hosts: ['api.example.com'] });
+    expect(s.mcpServers).toHaveLength(1);
+    expect(s.mcpServers[0]).toMatchObject({ name: 'roku', enabled: true, command: 'python', prefix: false, trust: 'read' });
     expect(s.approval).toMatchObject({ id: 3, replaces: 2, origin: 'written by the model' });
     expect(approvalTitle(s.approval!)).toBe('Update the tool gold_price?');
   });
@@ -25,6 +59,8 @@ describe('tools state from the Windows app', () => {
     expect(s.provider).toBe('duckduckgo');
     expect(s.web).toBe(true);
     expect(s.location).toBe(false);
+    expect(s.mcpServers).toEqual([]);
+    expect(s.mcpWarning).toBe('');
     expect(s.approval).toBeNull();
   });
   it('words a new tool and its sites as Android does', () => {
@@ -34,5 +70,73 @@ describe('tools state from the Windows app', () => {
   });
   it('offers the free search sites and the keyed services', () => {
     expect(TOOL_PROVIDERS.map((p) => p.id)).toEqual(['duckduckgo', 'bing', 'yahoo', 'startpage', 'brave_web', 'google', 'brave', 'tavily', 'searxng']);
+  });
+});
+
+describe('MCP form and JSON helpers', () => {
+  it('converts env records to KEY=VALUE lines and back', () => {
+    const text = envToLines({ A: '1', B: 'two=three' });
+    expect(text).toBe('A=1\nB=two=three');
+    expect(linesToEnv('A=1\n\n  B=two=three  \ninvalid')).toEqual({ A: '1', B: 'two=three' });
+  });
+  it('splits and rejoins script path and extra args', () => {
+    const split = splitScriptAndArgs(['C:\\a\\b.py', '--flag', 'hello world'], 'C:\\a\\b.py');
+    expect(split).toEqual({ script: 'C:\\a\\b.py', extraArgs: '--flag "hello world"' });
+    expect(joinScriptAndArgs(split.script, split.extraArgs)).toEqual(['C:\\a\\b.py', '--flag', 'hello world']);
+  });
+  it('round-trips a server draft through Form and JSON modes', () => {
+    const s = readToolsState(state)!.mcpServers[0];
+    expect(mcpSummary(s)).toBe('C:\\Scripts\\roku_mcp.py');
+    const draft = mcpServerToDraft(s);
+    const raw = mcpDraftToRaw(draft);
+    expect(raw).toMatchObject({ command: 'python', trust: 'read', prefix: false, env: { ROKU_IP: '192.168.1.83' } });
+    const synced = syncDraftFromJson({ ...draft, jsonMode: true, jsonText: JSON.stringify({ command: 'node', args: ['srv.js', '--fast'], disabled: true }) });
+    expect(synced.ok).toBe(true);
+    if (synced.ok) {
+      expect(synced.draft.command).toBe('node');
+      expect(synced.draft.scriptPath).toBe('srv.js');
+      expect(synced.draft.extraArgs).toBe('--fast');
+      expect(synced.draft.enabled).toBe(false);
+    }
+  });
+  it('validates payloads in both Form and JSON mode', () => {
+    const blank = emptyMcpDraft();
+    expect(mcpDraftToPayload(blank).ok).toBe(false);
+    const formPayload = mcpDraftToPayload({ ...blank, name: 'my_mcp', scriptPath: 'C:\\m.py' });
+    expect(formPayload.ok).toBe(true);
+    if (formPayload.ok) {
+      expect(formPayload.payload).toMatchObject({ name: 'my_mcp', command: 'python', args: ['C:\\m.py'], trust: 'read', prefix: false });
+    }
+    const badJson = mcpDraftToPayload({ ...blank, name: 'my_mcp', jsonMode: true, jsonText: '{bad' });
+    expect(badJson.ok).toBe(false);
+  });
+});
+
+describe('MCP backup restore', () => {
+  it('reads hasBackup and defaults to false', () => {
+    expect(readToolsState({ ...state, hasBackup: true })!.hasBackup).toBe(true);
+    expect(readToolsState({ ...state, hasBackup: false })!.hasBackup).toBe(false);
+    expect(readToolsState(state)!.hasBackup).toBe(false);
+  });
+  it('restores the backup and reloads the MCP list, clearing the warning', async () => {
+    const current = readToolsState({ ...state, mcpServers: [], mcpWarning: 'mcp.json is not valid JSON', hasBackup: true })!;
+    const restore = vi.fn(async () => ({ ok: true, state: { ...state, hasBackup: true } }));
+    const list = vi.fn(async () => ({ servers: state.mcpServers, warning: '', hasBackup: true }));
+    const r = await restoreMcpBackup(current, restore, list);
+    expect(restore).toHaveBeenCalledOnce();
+    expect(list).toHaveBeenCalledOnce();
+    expect(r.ok).toBe(true);
+    expect(r.state.mcpWarning).toBe('');
+    expect(r.state.mcpServers.map((m) => m.name)).toEqual(['roku']);
+    expect(r.state.hasBackup).toBe(true);
+  });
+  it('keeps the current state and warning when restoring fails', async () => {
+    const current = readToolsState({ ...state, mcpWarning: 'mcp.json is not valid JSON', hasBackup: true })!;
+    const list = vi.fn(async () => null);
+    const r = await restoreMcpBackup(current, async () => ({ ok: false, message: 'failed' }), list);
+    expect(r.ok).toBe(false);
+    expect(r.message).toBe('failed');
+    expect(r.state).toBe(current);
+    expect(list).not.toHaveBeenCalled();
   });
 });

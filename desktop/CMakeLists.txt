@@ -9,7 +9,7 @@ if(NOT TARGET cpp-httplib)
 endif()
 
 # The rules apart from any window (app_core.h), for tests/desktop_test.cpp.
-add_library(bmoe_desktop_core STATIC app_core.cpp)
+add_library(bmoe_desktop_core STATIC app_core.cpp mcp_config.cpp)
 target_include_directories(bmoe_desktop_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(bmoe_desktop_core SYSTEM PUBLIC ${CMAKE_SOURCE_DIR}/third_party/llama.cpp/vendor)
 target_compile_features(bmoe_desktop_core PUBLIC cxx_std_17)
@@ -147,6 +147,7 @@ if(WIN32)
                     /I${CMAKE_SOURCE_DIR}/third_party/webview/core/include /I${BMOE_WV2}
                     ${CMAKE_CURRENT_SOURCE_DIR}/tools_server.cpp /Fo${BMOE_TS_OBJ}
             DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools_server.cpp ${CMAKE_CURRENT_SOURCE_DIR}/tools_server.h
+                    ${CMAKE_CURRENT_SOURCE_DIR}/mcp_config.h
                     ${CMAKE_CURRENT_SOURCE_DIR}/webview_fetch.h
                     ${CMAKE_CURRENT_SOURCE_DIR}/html_text.h
             COMMENT "clang-cl tools_server.cpp"

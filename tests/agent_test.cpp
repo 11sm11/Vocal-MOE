@@ -1849,6 +1849,18 @@ static void mcp_tests() {
               "mcp config: command, args and env, in the mcpServers format");
         check(w.size() == 2 && w[0].find("remote") != std::string::npos, "mcp config: a remote or empty entry is said");
     }
+    {
+        std::vector<std::string> w;
+        const auto cfg = parse_mcp_config(
+            json::parse(R"({"mcpServers":{
+                "on":{"command":"python","args":["a.py"]},
+                "off":{"command":"python","args":["b.py"],"disabled":true},
+                "explicit_on":{"command":"python","args":["c.py"],"disabled":false}
+            }})"),
+            w);
+        check(cfg.size() == 2 && w.empty() && cfg[0].name == "on" && cfg[1].name == "explicit_on",
+              "mcp config: disabled: true entries are skipped without warning while enabled ones stay");
+    }
     FakeMcp state;
     McpHub hub(mcp_servers({"srv", "broken"}, 300), fake_mcp_start(state));
     check(state.starts == 0, "mcp: nothing starts before its tools are wanted");
@@ -1886,8 +1898,14 @@ static void mcp_tests() {
           "mcp: describe lists each server, its state and tools, and why one failed");
     check(!hub.call("broken", "x", json::object(), text) && text.find("not running") != std::string::npos,
           "mcp: a server that could not start refuses calls");
+    // Reload replaces the configured servers cleanly and starts the new set on demand.
+    hub.reload(mcp_servers({"srv2"}, 300));
+    const std::vector<McpTool> after_reload = hub.tools();
+    check(after_reload.size() == 3 && after_reload[0].exposed_name() == "srv2_echo" &&
+              !hub.call("srv", "echo", json::object(), text),
+          "mcp: reload swaps servers and drops removed ones");
     hub.shutdown();
-    check(hub.tools().empty() && !hub.call("srv", "echo", json::object(), text), "mcp: after shutdown nothing starts");
+    check(hub.tools().empty() && !hub.call("srv2", "echo", json::object(), text), "mcp: after shutdown nothing starts");
 }
 
 static void mcp_agent_tests() {

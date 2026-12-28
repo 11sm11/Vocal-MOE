@@ -57,6 +57,7 @@ std::vector<McpServerConfig> parse_mcp_config(const json & j, std::vector<std::s
     }
     for (const auto & [name, cfg] : j["mcpServers"].items()) {
         if (!cfg.is_object()) continue;
+        if (cfg.contains("disabled") && cfg["disabled"].is_boolean() && cfg["disabled"].get<bool>()) continue;
         McpServerConfig c;
         c.name = name;
         const json & entry = cfg; // a structured binding may not be captured before C++20
@@ -103,7 +104,7 @@ std::vector<McpServerConfig> parse_mcp_config(const json & j, std::vector<std::s
 
 McpHub::McpHub(std::vector<McpServerConfig> servers, StartFn start) : start_(std::move(start)) {
     for (McpServerConfig & c : servers) {
-        auto s = std::make_unique<Server>();
+        auto s = std::make_shared<Server>();
         s->config = std::move(c);
         servers_.push_back(std::move(s));
     }
@@ -113,9 +114,15 @@ McpHub::~McpHub() {
     shutdown();
 }
 
-McpHub::Server * McpHub::find(const std::string & name) {
+std::vector<std::shared_ptr<McpHub::Server>> McpHub::snapshot() const {
+    std::lock_guard<std::mutex> lk(servers_m_);
+    return servers_;
+}
+
+std::shared_ptr<McpHub::Server> McpHub::find(const std::string & name) {
+    std::lock_guard<std::mutex> lk(servers_m_);
     for (auto & s : servers_)
-        if (s->config.name == name) return s.get();
+        if (s->config.name == name) return s;
     return nullptr;
 }
 
@@ -227,7 +234,7 @@ void McpHub::relist(Server & s) {
 
 std::vector<McpTool> McpHub::tools(const std::function<bool()> & stopped) {
     std::vector<McpTool> out;
-    for (auto & s : servers_) {
+    for (auto & s : snapshot()) {
         std::unique_lock<std::mutex> lk(s->m, std::try_to_lock);
         if (lk.owns_lock()) {
             const bool was_up = s->conn && s->conn->alive();
@@ -248,7 +255,7 @@ bool McpHub::call(const std::string & server,
                   const json & arguments,
                   std::string & text,
                   const std::function<bool()> & stopped) {
-    Server * s = find(server);
+    std::shared_ptr<Server> s = find(server);
     if (!s) {
         text = "there is no MCP server " + server;
         return false;
@@ -289,7 +296,7 @@ bool McpHub::call(const std::string & server,
 
 json McpHub::describe() {
     json out = json::array();
-    for (auto & s : servers_) {
+    for (auto & s : snapshot()) {
         std::lock_guard<std::mutex> lk(s->m);
         ensure(*s, nullptr);
         json tools = json::array();
@@ -307,9 +314,30 @@ json McpHub::describe() {
     return out;
 }
 
+void McpHub::reload(std::vector<McpServerConfig> servers) {
+    std::vector<std::shared_ptr<Server>> next;
+    next.reserve(servers.size());
+    for (McpServerConfig & c : servers) {
+        auto s = std::make_shared<Server>();
+        s->config = std::move(c);
+        next.push_back(std::move(s));
+    }
+    std::vector<std::shared_ptr<Server>> old;
+    {
+        std::lock_guard<std::mutex> lk(servers_m_);
+        old = std::move(servers_);
+        servers_ = std::move(next);
+        shut_ = false;
+    }
+    for (auto & s : old) {
+        std::lock_guard<std::mutex> lk(s->m);
+        s->conn.reset();
+    }
+}
+
 void McpHub::shutdown() {
     shut_ = true;
-    for (auto & s : servers_) {
+    for (auto & s : snapshot()) {
         std::lock_guard<std::mutex> lk(s->m);
         s->conn.reset(); // ends the program and joins its threads
     }

@@ -464,35 +464,52 @@ int wire_app(App & app, const Options & o, const StartPaths & paths, bool load_b
     // DarkProof: where no program may start (a phone) or the server runs plain chat only, the
     // servers spoken to over http (mcp_http.h) are still read: the phone app's own tools.
     const bool programs = !o.chat_only && platform::can_run_commands();
+    const std::string mcp_config_path =
+        o.mcp_config.empty() ? (fs::u8path(data_dir) / "mcp.json").u8string() : o.mcp_config;
+    const auto load_mcp_servers = [programs](const std::string & path,
+                                             std::vector<std::string> & warnings,
+                                             std::string & parse_error) -> std::vector<McpServerConfig> {
+        std::vector<McpServerConfig> servers;
+        std::error_code ec;
+        if (!fs::exists(fs::u8path(path), ec)) return servers;
+        std::ifstream in(fs::u8path(path), std::ios::binary);
+        std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (raw.size() >= 3 && static_cast<unsigned char>(raw[0]) == 0xEF &&
+            static_cast<unsigned char>(raw[1]) == 0xBB && static_cast<unsigned char>(raw[2]) == 0xBF)
+            raw.erase(0, 3);
+        try {
+            servers = parse_mcp_config(json::parse(raw), warnings);
+        } catch (const std::exception & e) {
+            parse_error = path + " does not parse: " + e.what();
+            warnings.push_back(parse_error);
+            return {};
+        }
+        if (!programs) {
+            std::vector<McpServerConfig> kept;
+            for (McpServerConfig & srv : servers) {
+                if (srv.url.empty())
+                    warnings.push_back("MCP server " + srv.name + " is a program, which this server may not start");
+                else
+                    kept.push_back(std::move(srv));
+            }
+            servers = std::move(kept);
+        }
+        return servers;
+    };
     {
         // The MCP servers (docs/agent.md): an explicit file must exist; the default one may not.
-        const std::string path = o.mcp_config.empty() ? (fs::u8path(data_dir) / "mcp.json").u8string() : o.mcp_config;
         std::error_code ec;
-        if (fs::exists(fs::u8path(path), ec)) {
-            std::ifstream in(fs::u8path(path), std::ios::binary);
+        std::vector<McpServerConfig> servers;
+        if (fs::exists(fs::u8path(mcp_config_path), ec)) {
             std::vector<std::string> warnings;
-            std::vector<McpServerConfig> servers;
-            try {
-                servers = parse_mcp_config(json::parse(in), warnings);
-            } catch (const std::exception & e) {
-                warnings.push_back(path + " does not parse: " + e.what());
-            }
-            if (!programs) {
-                std::vector<McpServerConfig> kept;
-                for (McpServerConfig & s : servers) {
-                    if (s.url.empty())
-                        warnings.push_back("MCP server " + s.name + " is a program, which this server may not start");
-                    else
-                        kept.push_back(std::move(s));
-                }
-                servers = std::move(kept);
-            }
+            std::string parse_error;
+            servers = load_mcp_servers(mcp_config_path, warnings, parse_error);
             for (const std::string & w : warnings)
                 std::fprintf(stderr, "warning: %s\n", w.c_str());
-            if (!servers.empty()) app.mcp = std::make_unique<McpHub>(std::move(servers));
         } else if (!o.mcp_config.empty()) {
-            std::fprintf(stderr, "warning: --mcp-servers-config %s does not exist\n", path.c_str());
+            std::fprintf(stderr, "warning: --mcp-servers-config %s does not exist\n", mcp_config_path.c_str());
         }
+        app.mcp = std::make_unique<McpHub>(std::move(servers));
     }
     {
         agent::AgentDeps deps;
@@ -526,8 +543,21 @@ int wire_app(App & app, const Options & o, const StartPaths & paths, bool load_b
     app.agent_routes.host = &app.host;
     app.agent_routes.bus = &app.bus;
     app.agent_routes.user_skills_dir = (fs::u8path(data_dir) / "skills").u8string();
-    app.agent_routes.mcp_config_path =
-        o.mcp_config.empty() ? (fs::u8path(data_dir) / "mcp.json").u8string() : o.mcp_config;
+    app.agent_routes.mcp_config_path = mcp_config_path;
+    app.agent_routes.reload_mcp = [&app, load_mcp_servers, mcp_config_path]() -> json {
+        std::vector<std::string> warnings;
+        std::string parse_error;
+        std::vector<McpServerConfig> servers = load_mcp_servers(mcp_config_path, warnings, parse_error);
+        for (const std::string & w : warnings)
+            std::fprintf(stderr, "warning: %s\n", w.c_str());
+        if (!parse_error.empty()) {
+            return json{{"ok", false}, {"error", parse_error}, {"warnings", warnings}};
+        }
+        const size_t count = servers.size();
+        if (app.mcp) app.mcp->reload(std::move(servers));
+        return json{{"ok", true}, {"count", count}, {"warnings", warnings}};
+    };
+    remember_tools_endpoint(mcp_config_path);
     app.agent_routes.data_dir = data_dir;
     app.agent_routes.has_key = !o.api_key.empty();
     app.agent_routes.serves_network = !is_loopback_host(o.host);

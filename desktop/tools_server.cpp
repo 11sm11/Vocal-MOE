@@ -1,4 +1,5 @@
 #include "tools_server.h"
+#include "mcp_config.h"
 #include "webview_fetch.h"
 #include "html_text.h"
 
@@ -30,6 +31,7 @@ extern "C" {
 #endif
 #include <winsock2.h>
 #include <windows.h>
+#include <shellapi.h>
 #include <ws2tcpip.h>
 #else
 #include <arpa/inet.h>
@@ -2179,29 +2181,9 @@ struct ToolServer::Impl {
 
 
     // Names this server in mcp.json, keeping the other servers the file lists. port 0 removes the entry.
+    // Never wipes a malformed mcp.json: delegates to mcp::write_phone_entry which preserves a .bak backup.
     void write_mcp_config(int p) {
-        json cfg = json::object();
-        const std::string s = read_file(mcp_path());
-        if (!s.empty()) {
-            json parsed = parse_json(s);
-            if (parsed.is_object()) cfg = parsed;
-        }
-        if (!cfg.contains("mcpServers") || !cfg["mcpServers"].is_object()) cfg["mcpServers"] = json::object();
-        if (p > 0) {
-            cfg["mcpServers"][kServerName] = {{"url", "http://127.0.0.1:" + std::to_string(p) + "/mcp"},
-                                              {"headers", {{"Authorization", "Bearer " + key}}},
-                                              {"trust", "read"},
-                                              {"prefix", false},
-                                              {"timeout_ms", 300000}};
-        } else {
-            cfg["mcpServers"].erase(kServerName);
-        }
-        if (p == 0 && cfg["mcpServers"].empty() && cfg.size() == 1) {
-            std::error_code ec;
-            fs::remove(mcp_path(), ec);
-            return;
-        }
-        write_file(mcp_path(), cfg.dump(2));
+        mcp::write_phone_entry(mcp_path(), p, key);
     }
 
     json state_locked() const {
@@ -2214,6 +2196,10 @@ struct ToolServer::Impl {
             s["approval"] = {{"id", ask->id}, {"tool", ask->tool.to_json()}, {"origin", ask->origin},
                              {"replaces", ask->replaces ? json(ask->old.version) : json()}};
         }
+        std::string mcp_warning;
+        s["mcpServers"] = mcp::list_servers(mcp_path(), mcp_warning);
+        s["mcpWarning"] = mcp_warning;
+        s["hasBackup"] = mcp::has_valid_backup(mcp_path());
         s["running"] = port > 0;
         return s;
     }
@@ -2309,6 +2295,77 @@ bool ToolServer::start() {
         const std::string name =
             b.is_object() && b.contains("name") && b["name"].is_string() ? b["name"].get<std::string>() : "";
         res.set_content(owner->remove(name).dump(), "application/json");
+    });
+    d.svr.Post("/manage/code", [owner, manage_ok](const httplib::Request & req, httplib::Response & res) {
+        if (!manage_ok(req, res)) return;
+        json b = parse_json(req.body);
+        if (!b.is_object() || !b.contains("name") || !b["name"].is_string() ||
+            !b.contains("code") || !b["code"].is_string()) {
+            res.status = 400;
+            res.set_content(json{{"ok", false}, {"message", "expected a name and code"}}.dump(), "application/json");
+            return;
+        }
+        res.set_content(owner->update_code(b["name"].get<std::string>(), b["code"].get<std::string>()).dump(),
+                        "application/json");
+    });
+    d.svr.Post("/manage/mcp/save", [owner, manage_ok](const httplib::Request & req, httplib::Response & res) {
+        if (!manage_ok(req, res)) return;
+        json b = parse_json(req.body);
+        if (b.is_discarded() || !b.is_object()) {
+            res.status = 400;
+            res.set_content(json{{"ok", false}, {"message", "expected an MCP server object"}}.dump(), "application/json");
+            return;
+        }
+        res.set_content(owner->mcp_save(b).dump(), "application/json");
+    });
+    d.svr.Post("/manage/mcp/enable", [owner, manage_ok](const httplib::Request & req, httplib::Response & res) {
+        if (!manage_ok(req, res)) return;
+        json b = parse_json(req.body);
+        if (!b.is_object() || !b.contains("name") || !b["name"].is_string() ||
+            !b.contains("on") || !b["on"].is_boolean()) {
+            res.status = 400;
+            res.set_content(json{{"ok", false}, {"message", "expected a name and true or false"}}.dump(), "application/json");
+            return;
+        }
+        res.set_content(owner->mcp_enable(b["name"].get<std::string>(), b["on"].get<bool>()).dump(),
+                        "application/json");
+    });
+    d.svr.Post("/manage/mcp/delete", [owner, manage_ok](const httplib::Request & req, httplib::Response & res) {
+        if (!manage_ok(req, res)) return;
+        json b = parse_json(req.body);
+        if (!b.is_object() || !b.contains("name") || !b["name"].is_string()) {
+            res.status = 400;
+            res.set_content(json{{"ok", false}, {"message", "expected a server name"}}.dump(), "application/json");
+            return;
+        }
+        res.set_content(owner->mcp_remove(b["name"].get<std::string>()).dump(), "application/json");
+    });
+    d.svr.Post("/manage/mcp/upload", [owner, manage_ok](const httplib::Request & req, httplib::Response & res) {
+        if (!manage_ok(req, res)) return;
+        json b = parse_json(req.body);
+        if (!b.is_object() || !b.contains("filename") || !b["filename"].is_string() ||
+            !b.contains("content") || !b["content"].is_string()) {
+            res.status = 400;
+            res.set_content(json{{"ok", false}, {"message", "expected filename and content"}}.dump(), "application/json");
+            return;
+        }
+        res.set_content(owner->mcp_upload_script(b["filename"].get<std::string>(), b["content"].get<std::string>()).dump(),
+                        "application/json");
+    });
+    d.svr.Post("/manage/mcp/open-script", [owner, manage_ok](const httplib::Request & req, httplib::Response & res) {
+        if (!manage_ok(req, res)) return;
+        json b = parse_json(req.body);
+        const std::string path =
+            b.is_object() && b.contains("path") && b["path"].is_string() ? b["path"].get<std::string>() : "";
+        res.set_content(owner->mcp_open_script(path).dump(), "application/json");
+    });
+    d.svr.Get("/manage/mcp", [owner, manage_ok](const httplib::Request & req, httplib::Response & res) {
+        if (!manage_ok(req, res)) return;
+        res.set_content(owner->mcp_list().dump(), "application/json");
+    });
+    d.svr.Post("/manage/mcp/restore", [owner, manage_ok](const httplib::Request & req, httplib::Response & res) {
+        if (!manage_ok(req, res)) return;
+        res.set_content(owner->mcp_restore().dump(), "application/json");
     });
     // /imagine from a client on the network (bmoe-server's POST /api/generated-images/imagine): draws
     // the prompt and keeps the image with the conversation, as the desktop window's /imagine does.
@@ -2470,6 +2527,107 @@ json ToolServer::remove(const std::string & name) {
         fs::remove(d.tools_dir() / (name + ".json"), ec);
     }
     return d.state_locked();
+}
+
+json ToolServer::update_code(const std::string & name, const std::string & code) {
+    Impl & d = *impl_;
+    if (trim(code).empty()) return json{{"ok", false}, {"message", "Code cannot be empty."}};
+    if (code.size() > 64000) return json{{"ok", false}, {"message", "Code is longer than 64 KB."}};
+    const std::string why = check_script(code);
+    if (!why.empty()) return json{{"ok", false}, {"message", why}};
+    std::lock_guard<std::mutex> lk(d.m);
+    const std::vector<CustomTool> all = d.all_tools();
+    const CustomTool * found = d.find(all, name);
+    if (!found) return json{{"ok", false}, {"message", "No tool named " + name + "."}};
+    CustomTool updated = *found;
+    updated.code = code;
+    updated.version = std::max(1, updated.version) + 1;
+    d.save_tool(updated);
+    return json{{"ok", true}, {"message", "Saved " + name + "."}, {"state", d.state_locked()}};
+}
+
+json ToolServer::mcp_save(const json & req) {
+    Impl & d = *impl_;
+    std::lock_guard<std::mutex> lk(d.m);
+    std::string err;
+    if (!mcp::save_server(d.mcp_path(), req, err)) {
+        return json{{"ok", false}, {"message", err}, {"state", d.state_locked()}};
+    }
+    return json{{"ok", true}, {"message", "Saved MCP server."}, {"state", d.state_locked()}};
+}
+
+json ToolServer::mcp_enable(const std::string & name, bool on) {
+    Impl & d = *impl_;
+    std::lock_guard<std::mutex> lk(d.m);
+    std::string err;
+    if (!mcp::set_server_enabled(d.mcp_path(), name, on, err)) {
+        return json{{"ok", false}, {"message", err}, {"state", d.state_locked()}};
+    }
+    return json{{"ok", true}, {"state", d.state_locked()}};
+}
+
+json ToolServer::mcp_remove(const std::string & name) {
+    Impl & d = *impl_;
+    std::lock_guard<std::mutex> lk(d.m);
+    std::string err;
+    if (!mcp::delete_server(d.mcp_path(), name, err)) {
+        return json{{"ok", false}, {"message", err}, {"state", d.state_locked()}};
+    }
+    return json{{"ok", true}, {"state", d.state_locked()}};
+}
+
+json ToolServer::mcp_list() const {
+    const Impl & d = *impl_;
+    std::lock_guard<std::mutex> lk(d.m);
+    std::string warning;
+    json servers = mcp::list_servers(d.mcp_path(), warning);
+    return json{{"servers", std::move(servers)}, {"warning", warning}, {"hasBackup", mcp::has_valid_backup(d.mcp_path())}};
+}
+
+json ToolServer::mcp_restore() {
+    Impl & d = *impl_;
+    std::lock_guard<std::mutex> lk(d.m);
+    std::string err;
+    if (!mcp::restore_backup(d.mcp_path(), err, d.port, d.key)) {
+        return json{{"ok", false}, {"message", err}, {"state", d.state_locked()}};
+    }
+    return json{{"ok", true}, {"message", "Restored previous MCP servers."}, {"state", d.state_locked()}};
+}
+
+json ToolServer::mcp_upload_script(const std::string & filename, const std::string & content) {
+    Impl & d = *impl_;
+    std::lock_guard<std::mutex> lk(d.m);
+    fs::path saved;
+    std::string err;
+    if (!mcp::save_uploaded_script(fs::u8path(d.data_dir), filename, content, saved, err)) {
+        return json{{"ok", false}, {"message", err}};
+    }
+    return json{{"ok", true}, {"path", saved.u8string()}, {"message", "Uploaded " + saved.filename().u8string() + "."}};
+}
+
+json ToolServer::mcp_open_script(const std::string & path) {
+    const std::string p = trim(path);
+    if (p.empty()) return json{{"ok", false}, {"message", "No script path specified."}};
+    std::error_code ec;
+    const fs::path fsp = fs::u8path(p);
+    if (!fs::is_regular_file(fsp, ec)) {
+        return json{{"ok", false}, {"message", "Script file not found: " + p}};
+    }
+#ifdef _WIN32
+    const std::wstring wpath = fsp.wstring();
+    // Use the "edit" verb first so .py / .js / .bat / .ps1 open in an editor instead of executing.
+    HINSTANCE r = ShellExecuteW(nullptr, L"edit", wpath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(r) <= 32) {
+        const std::wstring arg = L"\"" + wpath + L"\"";
+        r = ShellExecuteW(nullptr, L"open", L"notepad.exe", arg.c_str(), nullptr, SW_SHOWNORMAL);
+    }
+    if (reinterpret_cast<INT_PTR>(r) <= 32) {
+        return json{{"ok", false}, {"message", "Could not open editor for " + p}};
+    }
+    return json{{"ok", true}, {"message", "Opened in editor."}};
+#else
+    return json{{"ok", false}, {"message", "Opening scripts in an external editor is only available on Windows."}};
+#endif
 }
 
 }

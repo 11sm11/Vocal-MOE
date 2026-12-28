@@ -1,7 +1,7 @@
 // The desktop app's bridge (docs/desktop-app.md): `window.bmoeDesktop`, present only inside the
 // app's own window. Every use goes through here, so a browser (or a phone on the network) gets a
 // plain "not here" instead of a TypeError, and a bridge call that throws is an answer, not a crash.
-import type { ToolsPatch, ToolsState } from './tools';
+import type { McpActionResult, McpList, ToolsPatch, ToolsState } from './tools';
 
 export interface DesktopPrefs {
   closeToTray?: boolean;
@@ -50,6 +50,14 @@ export interface DesktopBridge {
   toolsImport(text: string): { ok: boolean; message: string } | Promise<{ ok: boolean; message: string }>;
   toolsEnable(name: string, on: boolean): ToolsState | Promise<ToolsState>;
   toolsDelete(name: string): ToolsState | Promise<ToolsState>;
+  toolsUpdateCode?(name: string, code: string): McpActionResult | Promise<McpActionResult>;
+  mcpSave?(payload: Record<string, unknown>): McpActionResult | Promise<McpActionResult>;
+  mcpEnable?(name: string, on: boolean): McpActionResult | Promise<McpActionResult>;
+  mcpDelete?(name: string): McpActionResult | Promise<McpActionResult>;
+  mcpUploadScript?(filename: string, content: string): McpActionResult | Promise<McpActionResult>;
+  mcpOpenScript?(path: string): McpActionResult | Promise<McpActionResult>;
+  mcpList?(): McpList | Promise<McpList>;
+  mcpRestore?(): McpActionResult | Promise<McpActionResult>;
   // The Windows app's local image generation (lib/imageGen); an older app, or another system, has none of these.
   imageState?(): unknown;
   imageSet?(patch: unknown): unknown;
@@ -64,7 +72,7 @@ export interface DesktopBridge {
   ttsStatus?(): unknown | Promise<unknown>;
 }
 
-const CALLS: (keyof DesktopBridge)[] = ['info', 'pickFolder', 'pickFile', 'notify', 'openExternal', 'setPrefs', 'restartServer', 'newNetworkKey', 'setChatPassword', 'applyUpdate', 'toolsState', 'toolsSet', 'toolsAnswer', 'toolsImport', 'toolsEnable', 'toolsDelete', 'imageState', 'imageSet', 'imageGenerate', 'imageRead', 'imageChat', 'imageRemember', 'ttsVoices', 'ttsSpeak', 'ttsStop', 'ttsStatus'];
+const CALLS: (keyof DesktopBridge)[] = ['info', 'pickFolder', 'pickFile', 'notify', 'openExternal', 'setPrefs', 'restartServer', 'newNetworkKey', 'setChatPassword', 'applyUpdate', 'toolsState', 'toolsSet', 'toolsAnswer', 'toolsImport', 'toolsEnable', 'toolsDelete', 'toolsUpdateCode', 'mcpSave', 'mcpEnable', 'mcpDelete', 'mcpUploadScript', 'mcpOpenScript', 'mcpList', 'mcpRestore', 'imageState', 'imageSet', 'imageGenerate', 'imageRead', 'imageChat', 'imageRemember', 'ttsVoices', 'ttsSpeak', 'ttsStop', 'ttsStatus'];
 
 /** Whether the app has this call: an older one may not. */
 export const desktopHas = (name: keyof DesktopBridge, scope: unknown = globalThis): boolean =>
@@ -131,6 +139,14 @@ export const desktop = {
   toolsImport: (text: string, scope: unknown = globalThis) => call<{ ok: boolean; message: string }>('toolsImport', [text], scope),
   toolsEnable: (name: string, on: boolean, scope: unknown = globalThis) => call<ToolsState>('toolsEnable', [name, on], scope),
   toolsDelete: (name: string, scope: unknown = globalThis) => call<ToolsState>('toolsDelete', [name], scope),
+  toolsUpdateCode: (name: string, code: string, scope: unknown = globalThis) => call<McpActionResult>('toolsUpdateCode', [name, code], scope),
+  mcpSave: (payload: Record<string, unknown>, scope: unknown = globalThis) => call<McpActionResult>('mcpSave', [payload], scope),
+  mcpEnable: (name: string, on: boolean, scope: unknown = globalThis) => call<McpActionResult>('mcpEnable', [name, on], scope),
+  mcpDelete: (name: string, scope: unknown = globalThis) => call<McpActionResult>('mcpDelete', [name], scope),
+  mcpUploadScript: (filename: string, content: string, scope: unknown = globalThis) => call<McpActionResult>('mcpUploadScript', [filename, content], scope),
+  mcpOpenScript: (path: string, scope: unknown = globalThis) => call<McpActionResult>('mcpOpenScript', [path], scope),
+  mcpList: (scope: unknown = globalThis) => call<McpList>('mcpList', [], scope),
+  mcpRestore: (scope: unknown = globalThis) => call<McpActionResult>('mcpRestore', [], scope),
   /** Settings > Voice: Windows speech (SAPI 5); null outside the Windows app or in an older one. */
   ttsVoices: (scope: unknown = globalThis) => call<unknown>('ttsVoices', [], scope),
   ttsSpeak: (text: string, voiceURI: string, rate: number, scope: unknown = globalThis) =>

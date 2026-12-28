@@ -509,6 +509,28 @@ private:
             return tools_->set_enabled(arg_string(a, 0), a[1].get<bool>());
         });
         bind("toolsDelete", [this](const json & a) { return tools_ ? tools_->remove(arg_string(a, 0)) : json(); });
+        bind("toolsUpdateCode", [this](const json & a) {
+            if (!tools_) return json();
+            return tools_->update_code(arg_string(a, 0), arg_string(a, 1));
+        });
+        bind("mcpSave", [this](const json & a) {
+            if (!tools_) return json();
+            if (a.empty() || !a[0].is_object()) throw std::runtime_error("expected an MCP server object");
+            return tools_->mcp_save(a[0]);
+        });
+        bind("mcpEnable", [this](const json & a) {
+            if (!tools_) return json();
+            if (a.size() < 2 || !a[1].is_boolean()) throw std::runtime_error("expected a name and true or false");
+            return tools_->mcp_enable(arg_string(a, 0), a[1].get<bool>());
+        });
+        bind("mcpDelete", [this](const json & a) { return tools_ ? tools_->mcp_remove(arg_string(a, 0)) : json(); });
+        bind("mcpUploadScript", [this](const json & a) {
+            if (!tools_) return json();
+            return tools_->mcp_upload_script(arg_string(a, 0), arg_string(a, 1));
+        });
+        bind("mcpOpenScript", [this](const json & a) { return tools_ ? tools_->mcp_open_script(arg_string(a, 0)) : json(); });
+        bind("mcpList", [this](const json &) { return tools_ ? tools_->mcp_list() : json(); });
+        bind("mcpRestore", [this](const json &) { return tools_ ? tools_->mcp_restore() : json(); });
         // Settings > Image generation, and the chat's /imagine command.
         bind("imageState", [this](const json &) { return images_ ? images_->state() : json(); });
         bind("imageSet", [this](const json & a) {

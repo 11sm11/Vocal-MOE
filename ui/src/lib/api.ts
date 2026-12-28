@@ -204,6 +204,15 @@ export const api = {
   toolsImport: (text: string) => request<{ ok: boolean; message: string }>('POST', 'api/tools/import', { text }),
   toolsEnable: (name: string, on: boolean) => request<unknown>('POST', 'api/tools/enable', { name, on }),
   toolsDelete: (name: string) => request<unknown>('POST', 'api/tools/delete', { name }),
+  toolsUpdateCode: (name: string, code: string) => request<{ ok: boolean; message?: string; state?: unknown }>('POST', 'api/tools/code', { name, code }),
+  mcpSave: (payload: Record<string, unknown>) => request<{ ok: boolean; message?: string; state?: unknown }>('POST', 'api/tools/mcp/save', payload),
+  mcpEnable: (name: string, on: boolean) => request<{ ok: boolean; message?: string; state?: unknown }>('POST', 'api/tools/mcp/enable', { name, on }),
+  mcpDelete: (name: string) => request<{ ok: boolean; message?: string; state?: unknown }>('POST', 'api/tools/mcp/delete', { name }),
+  mcpUploadScript: (filename: string, content: string) => request<{ ok: boolean; path?: string; message?: string }>('POST', 'api/tools/mcp/upload', { filename, content }),
+  mcpOpenScript: (path: string) => request<{ ok: boolean; message?: string }>('POST', 'api/tools/mcp/open-script', { path }),
+  mcpList: () => request<unknown>('GET', 'api/tools/mcp'),
+  mcpRestore: () => request<{ ok: boolean; message?: string; state?: unknown }>('POST', 'api/tools/mcp/restore', {}),
+  mcpReload: () => request<{ ok: boolean; count?: number; error?: string; warnings?: string[] }>('POST', 'api/tools/mcp/reload', {}),
   /** A direct https link to a gguf, as a catalog entry; the download is then `download(id)`. */
   addUrl: (url: string) => request<HfAdded>('POST', 'api/models/url', { url }, isHfAdded),
   /** Delete a model from the models folder, named as the listing names it (`folder/name`), never a path. */

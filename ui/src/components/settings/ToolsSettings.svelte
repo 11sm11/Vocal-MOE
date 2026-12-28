@@ -205,6 +205,24 @@
 {/if}
 
 <style>
+  .section {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .section :global(.setting .what) {
+    flex: 1 1 16rem;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .section :global(.switch) {
+    flex-shrink: 0;
+  }
+  .section select,
+  .field input {
+    max-width: 100%;
+    min-width: 0;
+  }
   h3 {
     margin: var(--s3) 0 0;
     font-size: 0.95rem;
@@ -218,6 +236,9 @@
   .tool {
     display: flex;
     flex-direction: column;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     gap: var(--s1);
     padding: var(--s2);
     margin: var(--s2) 0;
@@ -229,12 +250,19 @@
     display: flex;
     align-items: center;
     gap: var(--s2);
+    min-width: 0;
+  }
+  .tool-head .switch {
+    flex-shrink: 0;
   }
   .tool-open {
-    flex: 1;
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
+    align-items: stretch;
     gap: 2px;
     text-align: left;
     background: none;
@@ -258,7 +286,8 @@
     max-height: 260px;
     overflow: auto;
     font-size: 0.75rem;
-    white-space: pre;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .danger {
     color: var(--err);
@@ -266,6 +295,7 @@
   }
   .row {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--s2);
     align-items: center;
   }

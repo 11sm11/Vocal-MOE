@@ -216,6 +216,20 @@
 </section>
 
 <style>
+  .section {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .section :global(.setting .what) {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .section :global(.switch),
+  .doc-row > button,
+  .doc-check > input,
+  .chevron {
+    flex-shrink: 0;
+  }
   h2 {
     overflow-wrap: break-word;
     min-width: 0;
@@ -247,6 +261,9 @@
   }
   .doc-dropdown-trigger {
     width: 100%;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -262,6 +279,7 @@
   }
   .trigger-left {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--s2);
     min-width: 0;
@@ -298,6 +316,7 @@
   }
   .doc-picker-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--s1);
   }
   .doc-list {
@@ -335,8 +354,7 @@
   }
   .doc-name {
     font-weight: 500;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 </style>

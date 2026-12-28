@@ -111,6 +111,9 @@
     background: var(--surface-2);
     font-weight: 600;
   }
+  .panel {
+    min-width: 0;
+  }
   /* The open section's parts sit on the ground, each a heading over its rows, a gap between them. */
   .panel :global(.section) {
     margin-bottom: var(--s6);

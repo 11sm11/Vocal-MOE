@@ -80,7 +80,7 @@ int main() {
     check(browser_wall(200, page, "Article", "<article>Text</article><a>Sign in</a>", article + " Sign in") == BrowserWall::None,
           "article with sign-in link");
     check(browser_wall(200, page, "Article", "<article>Text</article><script src='https://www.google.com/recaptcha/api.js'></script>",
-                       std::string(2000, 'a')) == BrowserWall::None,
+                       std::string(6000, 'a')) == BrowserWall::None,
           "article embedding a CAPTCHA script");
     check(browser_wall(200, page, "Hello", "<p>Hello</p>", "Hello") == BrowserWall::None, "ordinary short page");
     check(needs_browser_fallback(401, "text/html", "<form><input type='password'></form>", "Sign in"),
@@ -201,14 +201,40 @@ int main() {
                                      std::string(200, 'x')),
               "challenge title triggers fallback");
 
+        {
+            std::string css = ".imperva-block-page { display: block; margin: 0 auto; padding: 24px; }\n";
+            const std::string message =
+                "We noticed something unusual. Something about your browsing behavior made our system think you were a bot.";
+            const std::string prefix = "<html><head><title>H-E-B</title><style>";
+            const std::string suffix = "</style></head><body><div class=\"imperva-block-page\">" + message +
+                                       "</div></body></html>";
+            const std::string rule = ".imperva-block-page p { font-size: 16px; line-height: 1.5; }\n";
+            while (prefix.size() + css.size() + rule.size() + suffix.size() <= 2200) css += rule;
+            css += std::string(2200 - prefix.size() - css.size() - suffix.size(), 'x');
+            const std::string imperva = prefix + css + suffix;
+            std::string imperva_text = css + message;
+            check(imperva.size() == 2200, "Imperva payload is 2200 characters");
+            check(browser_wall(200, page, "H-E-B", imperva, imperva_text) == BrowserWall::Challenge,
+                  "2200-character Imperva block page detected as challenge");
+            check(needs_browser_fallback(200, "text/html", imperva, imperva_text),
+                  "2200-character Imperva block page triggers fallback");
+
+            // The class marker alone is enough, even when the page text has no challenge wording.
+            const std::string neutral(2200, 'x');
+            check(browser_wall(200, page, "", "<div class=\"IMPERVA-BLOCK-PAGE\">" + neutral + "</div>", neutral) ==
+                      BrowserWall::Challenge,
+                  "imperva-block-page marker detected independently");
+        }
+
         std::string long_article =
             "This article explains bots and CAPTCHAs. A website may say: We noticed something unusual, "
             "pardon our interruption, or confirm you are human. It discusses Imperva Incapsula, PerimeterX, "
             "DataDome and AWS WAF. ";
-        while (long_article.size() < 2000) long_article += "More discussion about automated traffic and website security. ";
+        while (long_article.size() <= 5000) long_article += "More discussion about automated traffic and website security. ";
         const std::string long_html = "<html><head><title>How websites detect bots</title></head><body><article><p>" +
                                       long_article +
-                                      "</p></article><script src='https://js.datadome.co/tags.js'></script></body></html>";
+                                      "</p></article><code>.imperva-block-page</code><script src='https://js.datadome.co/tags.js'></script></body></html>";
+        check(long_article.size() > 5000, "long article is above the short-page cutoff");
         check(browser_wall(200, page, "How websites detect bots", long_html, long_article) == BrowserWall::None,
               "long article about bots is not a challenge");
         check(!needs_browser_fallback(200, "text/html", long_html, long_article),

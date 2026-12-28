@@ -300,7 +300,7 @@ BrowserWall browser_wall(int status, const std::string & url, const std::string 
                          const std::string & text) {
     const std::string h = low(html), t = low(title), body = low(text);
     const size_t n = chars(text);
-    const bool short_page = n < 1500;
+    const bool short_page = n < 5000;
 
     if (any(t, {"just a moment", "checking your browser", "attention required! | cloudflare", "verify you are human",
                 "verify you're human", "security check", "are you a robot", "robot check", "captcha",
@@ -321,7 +321,7 @@ BrowserWall browser_wall(int status, const std::string & url, const std::string 
                               "challenges.cloudflare.com", "hcaptcha.com", "h-captcha", "g-recaptcha",
                               "google.com/recaptcha", "recaptcha/api", "px-captcha", "perimeterx",
                               "_incapsula_resource", "incapsula", "captcha-delivery.com", "datadome",
-                              "aws-waf-captcha", "awswaf"})) {
+                              "aws-waf-captcha", "awswaf", "imperva-block-page"})) {
         // A login form may also contain a CAPTCHA; either way the person needs to see the page.
         return BrowserWall::Challenge;
     }

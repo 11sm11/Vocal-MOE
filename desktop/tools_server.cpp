@@ -1,4 +1,5 @@
 #include "tools_server.h"
+#include "webview_fetch.h"
 
 #include "bmoe/version.h"
 
@@ -1232,7 +1233,7 @@ size_t utf8_len(const std::string & s) {
     return n;
 }
 
-ToolResult web_fetch(const std::string & url_in, int max_chars) {
+ToolResult web_fetch(const std::string & url_in, int max_chars, WebViewFetcher * browser = nullptr) {
     const std::string url = trim(url_in);
     const Url u = parse_url(url);
     if (!u.ok) return {false, "Error: not a URL: " + url_in};
@@ -1241,16 +1242,31 @@ ToolResult web_fetch(const std::string & url_in, int max_chars) {
     r.url = url;
     r.browser = true;
     Page p = http_request(r);
-    if (p.code >= 400) return {false, "Error: HTTP " + std::to_string(p.code) + " from " + p.url};
-    const std::string type = lower(p.type);
+    std::string type = lower(p.type);
     std::string title, text;
-    const std::string lead = p.body.substr(0, p.body.find_first_not_of(" \t\r\n") == std::string::npos ? 0 : p.body.find_first_not_of(" \t\r\n"));
-    (void) lead;
-    const size_t first = p.body.find_first_not_of(" \t\r\n");
-    if (type.find("html") != std::string::npos || (type.empty() && first != std::string::npos && p.body[first] == '<')) {
-        Text t = html_to_text(p.body);
-        title = t.title;
-        text = t.body;
+    size_t first = p.body.find_first_not_of(" \t\r\n");
+    bool html = type.find("html") != std::string::npos || (type.empty() && first != std::string::npos && p.body[first] == '<');
+    Text extracted;
+    if (html && (p.code < 400 || (browser && p.code == 401))) extracted = html_to_text(p.body);
+    if (browser && needs_browser_fallback(p.code, p.type, p.body, extracted.body)) {
+        BrowserPage b = browser->fetch(p.url.empty() ? url : p.url, p.code);
+        if (b.ok) {
+            p.code = 200;
+            p.type = "text/html";
+            p.body = std::move(b.html);
+            p.url = std::move(b.url);
+            type = p.type;
+            html = true;
+            extracted = html_to_text(p.body);
+            if (extracted.title.empty()) extracted.title = std::move(b.title);
+        } else if (b.final_error) {
+            return {false, "Error: " + b.error};
+        }
+    }
+    if (p.code >= 400) return {false, "Error: HTTP " + std::to_string(p.code) + " from " + p.url};
+    if (html) {
+        title = std::move(extracted.title);
+        text = std::move(extracted.body);
     } else if (starts_with(type, "text/") || type.find("json") != std::string::npos || type.find("xml") != std::string::npos) {
         text = trim(p.body);
     } else {
@@ -1957,6 +1973,9 @@ struct ToolServer::Impl {
     std::atomic<long long> next_ask{0};
     std::shared_ptr<Ask> ask;
     images::ImageGen * image_gen = nullptr;
+#ifdef _WIN32
+    std::unique_ptr<WebViewFetcher> browser;
+#endif
 
     fs::path prefs_path() const { return fs::u8path(data_dir) / "vocalmoe_tools.json"; }
     fs::path tools_dir() const { return fs::u8path(data_dir) / "vocalmoe_tools"; }
@@ -2217,7 +2236,13 @@ struct ToolServer::Impl {
                                   ". It is shown to the person in the chat. [[vocalmoe-image:" + g.file + "]]"};
             }
             if (name == "web_search") return web_search(str_arg(args, "query"), int_arg(args, "max_results", 6), sc);
-            if (name == "web_fetch") return web_fetch(str_arg(args, "url"), int_arg(args, "max_chars", 6000));
+            if (name == "web_fetch") {
+#ifdef _WIN32
+                return web_fetch(str_arg(args, "url"), int_arg(args, "max_chars", 6000), browser.get());
+#else
+                return web_fetch(str_arg(args, "url"), int_arg(args, "max_chars", 6000));
+#endif
+            }
             if (name == "device_info") return device_info();
             if (name == "get_location") return get_location();
             if (name == "calendar_events")
@@ -2307,6 +2332,9 @@ struct ToolServer::Impl {
 
 ToolServer::ToolServer(std::string data_dir, Notify notify, images::ImageGen * image_gen) : impl_(std::make_unique<Impl>()) {
     impl_->data_dir = std::move(data_dir);
+#ifdef _WIN32
+    impl_->browser = std::make_unique<WebViewFetcher>(impl_->data_dir);
+#endif
     impl_->image_gen = image_gen;
     impl_->notify = std::move(notify);
     impl_->load_prefs();
@@ -2318,6 +2346,7 @@ bool ToolServer::start() {
     Impl & d = *impl_;
     if (d.port > 0) return true;
 #ifdef _WIN32
+    d.browser->resume();
     WSADATA wsa;
     WSAStartup(MAKEWORD(2, 2), &wsa);
 #endif
@@ -2446,8 +2475,14 @@ bool ToolServer::start() {
 void ToolServer::stop() {
     Impl & d = *impl_;
     if (d.port <= 0) return;
+#ifdef _WIN32
+    d.browser->cancel();
+#endif
     d.svr.stop();
     if (d.thread.joinable()) d.thread.join();
+#ifdef _WIN32
+    d.browser->shutdown();
+#endif
     d.port = 0;
     d.write_mcp_config(0);
     if (d.ask) {

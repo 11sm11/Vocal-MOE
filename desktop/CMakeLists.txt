@@ -147,6 +147,7 @@ if(WIN32)
                     /I${CMAKE_SOURCE_DIR}/third_party/webview/core/include /I${BMOE_WV2}
                     ${CMAKE_CURRENT_SOURCE_DIR}/tools_server.cpp /Fo${BMOE_TS_OBJ}
             DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools_server.cpp ${CMAKE_CURRENT_SOURCE_DIR}/tools_server.h
+                    ${CMAKE_CURRENT_SOURCE_DIR}/webview_fetch.h
             COMMENT "clang-cl tools_server.cpp"
             VERBATIM)
         set_source_files_properties(${BMOE_TS_OBJ} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
@@ -164,7 +165,8 @@ endif()
 add_executable(bmoe-desktop WIN32 main.cpp supervisor.cpp sapi_tts.cpp ${BMOE_DESKTOP_OS_SOURCES} ${BMOE_DESKTOP_TOOLS_SOURCES})
 if(WIN32)
     # Local image generation (image_gen.h), run through stable-diffusion.cpp's sd-cli.
-    target_sources(bmoe-desktop PRIVATE image_gen.cpp)
+    target_sources(bmoe-desktop PRIVATE image_gen.cpp webview_fetch.cpp)
+    target_link_libraries(bmoe-desktop PRIVATE oleaut32)
 endif()
 bmoe_utf8_process(bmoe-desktop)
 target_link_libraries(bmoe-desktop PRIVATE bmoe_desktop_core bmoe_server_platform cpp-httplib webview::core

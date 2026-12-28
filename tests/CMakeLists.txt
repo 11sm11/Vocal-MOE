@@ -187,6 +187,16 @@ if(TARGET bmoe_desktop_core)
     add_executable(bmoe_desktop_test desktop_test.cpp)
     target_link_libraries(bmoe_desktop_test PRIVATE bmoe_desktop_core)
     add_test(NAME desktop_rules COMMAND bmoe_desktop_test)
+
+    add_executable(bmoe_webview_fetch_test webview_fetch_test.cpp ../desktop/webview_fetch.cpp)
+    target_link_libraries(bmoe_webview_fetch_test PRIVATE bmoe_desktop_core)
+    find_package(Threads REQUIRED)
+    target_link_libraries(bmoe_webview_fetch_test PRIVATE Threads::Threads)
+    if(WIN32)
+        target_compile_definitions(bmoe_webview_fetch_test PRIVATE BMOE_WEBVIEW_FETCH_PORTABLE)
+        target_link_libraries(bmoe_webview_fetch_test PRIVATE ws2_32)
+    endif()
+    add_test(NAME webview_fetch COMMAND bmoe_webview_fetch_test)
 endif()
 
 # The port the server listens on (server/listen_port.h): the fallback past ports in use, the probe

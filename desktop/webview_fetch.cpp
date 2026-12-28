@@ -303,17 +303,25 @@ BrowserWall browser_wall(int status, const std::string & url, const std::string 
     const bool short_page = n < 1500;
 
     if (any(t, {"just a moment", "checking your browser", "attention required! | cloudflare", "verify you are human",
-                "verify you're human", "security check", "are you a robot", "robot check", "captcha"}))
+                "verify you're human", "security check", "are you a robot", "robot check", "captcha",
+                "access to this page has been denied", "pardon our interruption", "human verification",
+                "unusual traffic"}))
         return BrowserWall::Challenge;
     if (short_page &&
         any(body, {"verify you are human", "verify you're human", "verify that you are human", "checking your browser",
                    "checking if the site connection is secure", "complete the security check", "i'm not a robot",
                    "i am not a robot", "enable javascript and cookies", "please complete the captcha",
-                   "solve the captcha", "press & hold", "press and hold to confirm"}))
+                   "solve the captcha", "press & hold", "press and hold to confirm", "we noticed something unusual",
+                   "think you were a bot", "browsing behavior made our system", "pardon our interruption",
+                   "unusual traffic from your", "human verification", "confirm you are human",
+                   "confirm you're human", "prove you are human", "prove you're human",
+                   "access to this page has been denied", "are you a human"}))
         return BrowserWall::Challenge;
     if (short_page && any(h, {"cf-browser-verification", "cf-challenge", "cf_chl_", "challenge-platform", "cf-turnstile",
                               "challenges.cloudflare.com", "hcaptcha.com", "h-captcha", "g-recaptcha",
-                              "google.com/recaptcha", "recaptcha/api"})) {
+                              "google.com/recaptcha", "recaptcha/api", "px-captcha", "perimeterx",
+                              "_incapsula_resource", "incapsula", "captcha-delivery.com", "datadome",
+                              "aws-waf-captcha", "awswaf"})) {
         // A login form may also contain a CAPTCHA; either way the person needs to see the page.
         return BrowserWall::Challenge;
     }
@@ -340,6 +348,19 @@ bool needs_browser_fallback(int status, const std::string & content_type, const 
     if (status == 401) return html && browser_wall(401, "", "", body, text) != BrowserWall::None;
     if (status != 200 || !html) return false;
     const std::string h = low(body);
+    std::string title;
+    size_t start = h.find("<title");
+    while (start != std::string::npos) {
+        const size_t after = start + 6;
+        if (after < h.size() && (h[after] == '>' || std::isspace((unsigned char) h[after]))) break;
+        start = h.find("<title", after);
+    }
+    if (start != std::string::npos) {
+        const size_t open = h.find('>', start);
+        const size_t close = open == std::string::npos ? std::string::npos : h.find("</title", open + 1);
+        if (open != std::string::npos && close != std::string::npos) title = h.substr(open + 1, close - open - 1);
+    }
+    if (browser_wall(status, "", title, body, text) != BrowserWall::None) return true;
     if (any(h, {"just a moment...", "just a moment…", "checking your browser", "enable javascript and cookies",
                 "cf-browser-verification", "challenge-platform"}))
         return true;

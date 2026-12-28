@@ -171,6 +171,50 @@ int main() {
         check(browser_navigation(url) == BrowserNavigation::Block, "navigation with NUL or control character blocked");
     }
 
+    {
+        const std::string heb =
+            "We noticed something unusual. Something about your browsing behavior made our system think you were a bot. "
+            "Please try again later or contact support if you believe this is a mistake. Reference: 123456789.";
+        struct Case {
+            const char * name;
+            std::string html, text;
+        };
+        const Case cases[] = {
+            {"H-E-B block text", "<html><body><p>" + heb + "</p></body></html>", heb},
+            {"DataDome", "<html><body><iframe src='https://geo.captcha-delivery.com/captcha/'></iframe></body></html>",
+             std::string(200, 'x')},
+            {"PerimeterX", "<html><body><div id='px-captcha'></div></body></html>", std::string(200, 'x')},
+            {"AWS WAF", "<html><body><div id='aws-waf-captcha'></div></body></html>", std::string(200, 'x')},
+            {"Incapsula", "<html><body><iframe src='/_Incapsula_Resource?x=1'></iframe></body></html>",
+             std::string(200, 'x')},
+        };
+        for (const auto & c : cases) {
+            check(browser_wall(200, page, "", c.html, c.text) == BrowserWall::Challenge,
+                  std::string(c.name) + " detected as challenge");
+            check(needs_browser_fallback(200, "text/html; charset=utf-8", c.html, c.text),
+                  std::string(c.name) + " HTTP 200 triggers fallback");
+            check(!needs_browser_fallback(200, "application/json", c.html, c.text),
+                  std::string(c.name) + " JSON does not trigger fallback");
+        }
+        check(needs_browser_fallback(200, "text/html",
+                                     "<html><head><title>Pardon Our Interruption</title></head><body></body></html>",
+                                     std::string(200, 'x')),
+              "challenge title triggers fallback");
+
+        std::string long_article =
+            "This article explains bots and CAPTCHAs. A website may say: We noticed something unusual, "
+            "pardon our interruption, or confirm you are human. It discusses Imperva Incapsula, PerimeterX, "
+            "DataDome and AWS WAF. ";
+        while (long_article.size() < 2000) long_article += "More discussion about automated traffic and website security. ";
+        const std::string long_html = "<html><head><title>How websites detect bots</title></head><body><article><p>" +
+                                      long_article +
+                                      "</p></article><script src='https://js.datadome.co/tags.js'></script></body></html>";
+        check(browser_wall(200, page, "How websites detect bots", long_html, long_article) == BrowserWall::None,
+              "long article about bots is not a challenge");
+        check(!needs_browser_fallback(200, "text/html", long_html, long_article),
+              "long article about bots does not trigger fallback");
+    }
+
 #ifndef _WIN32
     WebViewFetcher f("");
     const BrowserPage p = f.fetch("https://example.com/", 403);

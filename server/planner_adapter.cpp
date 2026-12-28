@@ -7,6 +7,8 @@
 
 #include "bmoe/auto_plan.h"
 #include "bmoe/planner.h"
+#include "bmoe/probe.h"
+#include <cctype>
 
 #include <algorithm>
 #include <cstdio>
@@ -220,6 +222,178 @@ static PlanOutcome outcome_of(const PlanBasis & b) {
     o.body.update(plan_view(hw, plan));
     o.body["model_facts"] = model_view(b.facts.model);
     return o;
+}
+
+// A view of a model that opened without a plan: the settings it opened with and the facts the
+// machine and the model file give for free. Nothing is measured and nothing is applied.
+json loaded_model_view(const RunConfig & cfg, HardwareProfile hw, const json & known_devices) {
+    const ModelProfile m = probe_model(cfg.model_path.c_str());
+    for (ComputeDevice & d : hw.devices) {
+        if (d.is_cpu || !known_devices.is_array()) continue;
+        for (const json & k : known_devices) {
+            if (!k.is_object() || k.value("name", "") != d.name) continue;
+            if (k.value("own_memory", false) && d.shares_host_memory == Tri::Unknown) d.shares_host_memory = Tri::No;
+            break;
+        }
+    }
+
+    Plan p;
+    p.config = cfg;
+    std::vector<std::string> placed;
+    if (cfg.n_gpu_layers > 0 && cfg.device_use != DeviceUse::CpuOnly) {
+        std::vector<std::string> physical;
+        for (const ComputeDevice & d : hw.devices) {
+            if (d.is_cpu) continue;
+            bool use = true;
+            if (!cfg.device_split.empty()) {
+                use = false;
+                for (const auto & e : cfg.device_split)
+                    if (e.first == d.name && e.second > 0) use = true;
+            } else if (!cfg.device_list.empty()) {
+                use = std::find(cfg.device_list.begin(), cfg.device_list.end(), d.name) != cfg.device_list.end();
+            } else if (!d.physical_id.empty()) {
+                use = std::find(physical.begin(), physical.end(), d.physical_id) == physical.end();
+                if (use) physical.push_back(d.physical_id);
+            }
+            if (use) placed.push_back(d.name);
+        }
+    }
+
+    const uint32_t layers = m.n_layer;
+    const uint32_t on_device = placed.empty() ? 0 : std::min<uint32_t>((uint32_t) cfg.n_gpu_layers, layers);
+    const double fraction = layers > 0 ? (double) on_device / (double) layers : 0.0;
+    const bool streaming = cfg.moe.enabled;
+    const uint64_t device_dense = (uint64_t) ((double) m.dense_bytes * fraction);
+    const uint64_t device_experts =
+        streaming || !cfg.buft_overrides.empty() ? 0 : (uint64_t) ((double) m.expert_bytes * fraction);
+    const uint64_t device_weights = device_dense + device_experts;
+    const uint64_t cache = streaming ? (uint64_t) std::max(0, cfg.moe.cache_mb) << 20 : 0;
+
+    bool own = false;
+    for (const ComputeDevice & d : hw.devices)
+        if (!d.is_cpu && d.shares_host_memory == Tri::No &&
+            std::find(placed.begin(), placed.end(), d.name) != placed.end()) {
+            own = true;
+            p.placement.projected_devices.push_back(d.name);
+        }
+    if (own) {
+        p.placement.fitted = true;
+        p.placement.n_gpu_layers = cfg.n_gpu_layers;
+        p.placement.device_bytes = device_weights;
+    }
+
+    p.regime = !m.ok ? Regime::Unknown
+               : streaming ? Regime::ExpertsStream
+               : !m.is_moe ? Regime::NotMoe
+                           : Regime::Fits;
+    p.allocation.cache_bytes = cache;
+    Ledger & l = p.allocation.ledger;
+    l.holdable_cap = hw.residency_budget;
+    const auto add = [&](LedgerKind kind, const std::string & name, uint64_t bytes) {
+        if (!bytes) return;
+        LedgerRow row;
+        row.kind = kind;
+        row.name = name;
+        row.bytes = bytes;
+        l.rows.push_back(row);
+        l.held += bytes;
+    };
+    const uint64_t host_dense = m.dense_bytes - (own ? device_dense : 0);
+    add(LedgerKind::Dense, ledger_kind_name(LedgerKind::Dense), host_dense);
+    if (streaming)
+        add(LedgerKind::ExpertCache, ledger_kind_name(LedgerKind::ExpertCache), std::min(cache, m.expert_bytes));
+    else
+        add(LedgerKind::ExpertCache, "experts", m.expert_bytes - (own ? device_experts : 0));
+
+    std::string sentence = "Loaded with its current settings, without measuring.";
+    std::string detail;
+    if (streaming) {
+        detail = cfg.moe.cache_auto ? "Experts stream from flash, with a cache sized at load."
+                 : cache > 0        ? "Experts stream from flash, with a " + size_brief(cache) + " cache."
+                                    : "Experts stream from flash, without a cache.";
+    } else {
+        detail = "Nothing streams from flash.";
+    }
+    if (!placed.empty()) {
+        detail += " " + std::to_string(on_device) + " of " + std::to_string(layers) + " layers on a device.";
+    } else {
+        detail += " All layers on the host.";
+    }
+    detail += " Context: " + std::to_string(cfg.n_ctx) + " tokens.";
+    sentence += " " + detail;
+
+    json decisions = json::array();
+    Decision regime;
+    regime.knob = "regime";
+    regime.value = regime_name(p.regime);
+    regime.source = Source::Operator;
+    regime.reason = detail;
+    regime.brief = detail;
+    decisions.push_back(decision_json(regime));
+    for (const char * key : {"ctx-size", "gpu-layers", "device-split", "cache-mb", "device-cache-mb",
+                             "tensor-overrides", "prefill-device", "threads"}) {
+        const ParamDesc * d = find_param(key);
+        if (!d) continue;
+        Decision dec;
+        dec.knob = d->key;
+        dec.value = d->get(cfg);
+        dec.source = Source::Operator;
+        dec.reason = "The setting this model was loaded with.";
+        dec.brief = dec.reason;
+        decisions.push_back(decision_json(dec));
+    }
+
+    RunConfig chosen = cfg;
+    chosen.model_path = RunConfig().model_path;
+    json body = {{"available", true},
+                 {"loaded_without_plan", true},
+                 {"from_last_load", true},
+                 {"model", cfg.model_path},
+                 {"machine", hw.label},
+                 {"regime", regime_name(p.regime)},
+                 {"streaming_declined", false},
+                 {"decline_reason", ""},
+                 {"decisions", decisions},
+                 {"values", json::object()},
+                 {"settled", json::array()},
+                 {"args", to_args(chosen)},
+                 {"not_applicable", json::array()},
+                 {"explain", sentence}};
+    body.update(plan_view(hw, p));
+    body["summary"]["sentence"] = sentence;
+    body["model_facts"] = model_view(m);
+
+    // A device whose memory kind was never measured still holds the layers this load gave it.
+    for (json & d : body["devices"]) {
+        const std::string name = d.value("name", "");
+        if (d.value("cpu", false)) {
+            d["why"] = "The host.";
+            continue;
+        }
+        if (std::find(placed.begin(), placed.end(), name) == placed.end()) {
+            if (d.value("status", "") == "unused") d["why"] = "This load placed no layers on this device.";
+            continue;
+        }
+        json uses = d["uses"];
+        const auto use = [&](const char * u) {
+            if (std::find(uses.begin(), uses.end(), json(u)) == uses.end()) uses.push_back(u);
+        };
+        use("layers");
+        use("tokens");
+        d["uses"] = uses;
+        d["status"] = "used";
+        std::string badge;
+        for (const json & u : uses) badge += (badge.empty() ? "" : ", ") + u.get<std::string>();
+        if (!badge.empty()) badge[0] = (char) std::toupper((unsigned char) badge[0]);
+        d["badge"] = badge;
+        d["why"] = "Holds layers of the loaded model.";
+        for (json & lane : body["summary"]["lanes"]) {
+            if (lane.value("phase", "") != "tokens") continue;
+            json & on = lane["on"];
+            if (std::find(on.begin(), on.end(), json(name)) == on.end()) on.push_back(name);
+        }
+    }
+    return body;
 }
 
 bool PlanOutcome::names_side() const {

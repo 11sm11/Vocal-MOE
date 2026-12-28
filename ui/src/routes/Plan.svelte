@@ -8,6 +8,7 @@
   import { onMount } from 'svelte';
   import PlanDecisions from '../components/plan/PlanDecisions.svelte';
   import SavePlan from '../components/plan/SavePlan.svelte';
+  import SavedPlans from '../components/plan/SavedPlans.svelte';
   import PlanCommand from '../components/plan/PlanCommand.svelte';
   import PlanProgress from '../components/plan/PlanProgress.svelte';
   import MachineStory from '../components/machine/MachineStory.svelte';
@@ -134,8 +135,10 @@
        below says what to do first. -->
   {#if avail && !avail.none && modelPath}
     <div class="actions">
-      <button type="button" onclick={measure} disabled={measuring}>{measuring ? t('plan.measuring') : t('plan.measureAgain')}</button>
-      <button type="button" class="primary" onclick={apply} disabled={applying || measuring} title={t('plan.apply.help')}>{t('plan.apply')}</button>
+      <button type="button" onclick={measure} disabled={measuring}>{measuring ? t('plan.measuring') : avail.loaded_without_plan ? t('plan.measure') : t('plan.measureAgain')}</button>
+      {#if !avail.loaded_without_plan}
+        <button type="button" class="primary" onclick={apply} disabled={applying || measuring} title={t('plan.apply.help')}>{t('plan.apply')}</button>
+      {/if}
       <button type="button" onclick={() => (savingPlan = true)} disabled={applying || measuring || loading}>{t('savedPlan.save')}</button>
     </div>
   {/if}
@@ -250,7 +253,7 @@
 
     <div class="panel" role="tabpanel" tabindex="0" id="mpanel-choices" aria-labelledby="mtab-choices" hidden={tab !== 'choices'}>
       <DecisionWizard plan={avail} target={router.target} />
-      <p class="muted foot">{t('plan.apply')}: {t('plan.apply.help')}</p>
+      {#if !avail.loaded_without_plan}<p class="muted foot">{t('plan.apply')}: {t('plan.apply.help')}</p>{/if}
     </div>
     <div class="panel" role="tabpanel" tabindex="0" id="mpanel-runs" aria-labelledby="mtab-runs" hidden={tab !== 'runs'}>
       <RecentRuns />
@@ -265,6 +268,8 @@
   <p class="muted">{t('plan.carried.help')}</p>
   <PlanDecisions decisions={carried} />
 {/if}
+
+<SavedPlans />
 
 </div>
 

@@ -4,6 +4,7 @@
 
 #include "http_reply.h"
 #include "plan_view.h"
+#include "bmoe/probe.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -20,6 +21,95 @@ void register_plan_routes(httplib::Server & svr, App & app) {
         // With a model loaded, the answer is a plan this server holds for it (plan_view.h, held_plan):
         // measuring again now would count that model's memory as taken. `?measure=1` asks for a
         // fresh measurement anyway.
+        // A model loaded on its current settings (a saved plan, or by hand) has no measured plan.
+        // Show how it loaded, from the facts kept at load, without measuring.
+        if (!req.has_param("measure") && req.has_param("cached") && app.host.ready()) {
+            std::shared_ptr<LoadedView> view;
+            HardwareProfile hw;
+            json body;
+            std::shared_ptr<const PlanBasis> basis;
+            {
+                std::lock_guard<std::mutex> lk(app.plan_m);
+                if (!app.load_plan.ok && app.loaded_view && !app.loaded_view->superseded) {
+                    view = app.loaded_view;
+                    hw = view->hw;
+                    body = view->body;
+                    basis = app.last_plan.basis ? app.last_plan.basis : app.machine_basis;
+                }
+            }
+            const std::string loaded = app.host.model_path();
+            if (view && view->config.model_path == loaded && app.store.config().model_path == loaded) {
+                const json runs = app.runs.list();
+                if (!body.is_object()) {
+                    json known = json::array();
+                    if (basis)
+                        for (const ComputeDevice & d : basis->facts.hw.devices)
+                            known.push_back({{"name", d.name}, {"own_memory", d.shares_host_memory == Tri::No}});
+                    for (const json & run : runs) {
+                        const json kept = app.runs.find(run.value("id", ""));
+                        if (!kept.is_object() || !kept.contains("plan") || !kept["plan"].is_object()) continue;
+                        const json & plan = kept["plan"];
+                        if (!plan.contains("body") || !plan["body"].is_object()) continue;
+                        const json & pb = plan["body"];
+                        if (pb.contains("devices") && pb["devices"].is_array())
+                            for (const json & d : pb["devices"])
+                                if (d.is_object() && d.value("own_memory", false)) known.push_back(d);
+                    }
+                    // Backends may have registered since the load began.
+                    if (hw.devices.empty()) {
+                        const HardwareProfile now = probe_hardware(nullptr);
+                        hw.devices = now.devices;
+                        hw.backends_looked = now.backends_looked;
+                        hw.backends_placeable = now.backends_placeable;
+                    }
+                    body = loaded_model_view(view->config, hw, known);
+                    std::lock_guard<std::mutex> lk(app.plan_m);
+                    view->body = body;
+                }
+                const json info = app.host.info();
+                if (info.contains("model") && info["model"].is_object()) {
+                    const int ctx = info["model"].value("n_ctx", view->config.n_ctx);
+                    if (ctx != view->config.n_ctx) {
+                        const std::string before = "Context: " + std::to_string(view->config.n_ctx) + " tokens.";
+                        const std::string after = "Context: " + std::to_string(ctx) + " tokens.";
+                        const auto replace = [&](json & s) {
+                            if (!s.is_string()) return;
+                            std::string text = s.get<std::string>();
+                            const size_t at = text.find(before);
+                            if (at != std::string::npos) text.replace(at, before.size(), after);
+                            s = text;
+                        };
+                        replace(body["summary"]["sentence"]);
+                        replace(body["explain"]);
+                        for (json & d : body["decisions"]) {
+                            replace(d["reason"]);
+                            replace(d["brief"]);
+                            if (d.value("knob", "") == "ctx-size") {
+                                d["value"] = std::to_string(ctx);
+                                d["value_text"] = std::to_string(ctx) + " tokens";
+                            }
+                        }
+                    }
+                }
+                json measured = app.host.last_turn();
+                if (!measured.is_object() || measured.value("s_per_token", 0.0) <= 0) {
+                    for (const json & run : runs) {
+                        const json kept = app.runs.find(run.value("id", ""));
+                        if (!kept.is_object() || kept.value("path", "") != loaded) continue;
+                        const double speed = kept.value("measured_tok_s", 0.0);
+                        if (speed > 0) {
+                            measured = {{"s_per_token", 1.0 / speed},
+                                        {"cache_hit_pct", -1.0},
+                                        {"tokens", kept.value("tokens", 0)}};
+                            break;
+                        }
+                    }
+                }
+                if (measured.is_object()) body["measured"] = measured;
+                app.pictures.decorate(body);
+                return send_json(res, body);
+            }
+        }
         if (!req.has_param("measure") && app.host.loaded_or_loading()) {
             PlanOutcome lp, last;
             {
@@ -87,6 +177,7 @@ void register_plan_routes(httplib::Server & svr, App & app) {
             if (p.ok) {
                 std::lock_guard<std::mutex> lk(app.plan_m);
                 app.last_plan = p;
+                if (app.loaded_view) app.loaded_view->superseded = true;
             }
         });
         // dt:srv.plan.measure-current

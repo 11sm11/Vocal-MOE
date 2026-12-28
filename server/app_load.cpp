@@ -7,6 +7,7 @@
 
 #include "bmoe/measured_knobs.h"
 #include "bmoe/params.h"
+#include "bmoe/probe.h"
 #include "bmoe/version.h"
 
 #include <algorithm>
@@ -181,9 +182,22 @@ std::string App::load_current_locked(const PlanOutcome * given) {
     // A cancel after the result was accepted must still prevent record writes and the load.
     // load() checks the same job atomically at admission, closing the check/start gap.
     // dt:srv.load.record-current
+    std::shared_ptr<LoadedView> view;
+    bool unplanned;
+    {
+        std::lock_guard<std::mutex> lk(plan_m);
+        unplanned = !load_plan.ok;
+    }
+    if (unplanned) {
+        view = std::make_shared<LoadedView>();
+        view->config = effective;
+        view->hw = probe_hardware(nullptr);
+    }
     const auto records = [&] {
         mark_prefill_unconfirmed(effective);
         log_run_start(requested);
+        std::lock_guard<std::mutex> lk(plan_m);
+        loaded_view = view;
     };
     if (planning.job) {
         if (!host.accept_plan(planning.job, records)) return k_load_stopped;

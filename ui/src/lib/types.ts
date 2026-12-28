@@ -390,6 +390,8 @@ export interface PlanAvailable {
   none?: boolean;
   /** The last plan held, read without measuring. */
   cached?: boolean;
+  /** A display-only view of a model loaded without measuring. */
+  loaded_without_plan?: boolean;
   from_last_load?: boolean;
   summary?: { sentence: string; lanes: PlanLane[] };
   /** Decode as the plan priced it: the prediction and the hit rate it credited. The API also carries

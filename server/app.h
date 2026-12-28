@@ -78,6 +78,7 @@ struct App {
     // load opens on that layer, and what the plan chose that no parameter holds (carry_plan_lists) comes
     // from it. Changed with the layer under plan_m.
     PlanOutcome applied_plan;
+    std::shared_ptr<LoadedView> loaded_view; // display only; under plan_m
     std::atomic<uint64_t> plan_seq{0};
     // The pictures a plan's devices are shown with (catalog/devices.json), and the runs this server
     // made, for a person to set a plan beside (GET /api/runs).

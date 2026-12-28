@@ -48,6 +48,16 @@
       descKey: 'about.links.whisper.desc',
       url: 'https://github.com/woheller69/whisperIME',
     },
+    {
+      nameKey: 'about.links.voxnexus.name',
+      descKey: 'about.links.voxnexus.desc',
+      url: 'https://huggingface.co/voxnexusai/VoxNexus-ASR-en-24M-v1',
+    },
+    {
+      nameKey: 'about.links.atdNano.name',
+      descKey: 'about.links.atdNano.desc',
+      url: 'https://huggingface.co/anandh8x/ATD-Nano',
+    },
   ] as const;
 
   const SPECS = [

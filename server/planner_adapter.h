@@ -65,6 +65,15 @@ struct PlanOutcome {
 // when the rules name the same side again (there is no other side to open).
 PlanOutcome plan_other_side(const PlanOutcome & plan);
 
+// The loaded model's view when it opened without a plan, from free facts only.
+struct LoadedView {
+    RunConfig config;
+    HardwareProfile hw;
+    json body;
+    bool superseded = false; // a plan measured after this load is shown instead
+};
+json loaded_model_view(const RunConfig & cfg, HardwareProfile hw, const json & known_devices);
+
 bool planner_available();
 
 // `plan` with the values a person is trying: each key of `values` a parameter set to that value

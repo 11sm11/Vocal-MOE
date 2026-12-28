@@ -77,8 +77,8 @@
             <span class="badge {r.auto ? 'ok' : ''}">{r.auto ? t('machine.runs.auto') : t('machine.runs.manual')}</span>
             {#each r.changed as c (c.key)}<span class="chip">{c.label}: {c.value_text}</span>{/each}
           </td>
-          <td class="r figure">{r.predicted_tok_s ? rateText(r.predicted_tok_s) : '-'}</td>
-          <td class="r figure">
+          <td class="r figure" data-label={t('machine.runs.expected')}>{r.predicted_tok_s ? rateText(r.predicted_tok_s) : '-'}</td>
+          <td class="r figure" data-label={t('machine.runs.measured')}>
             {r.measured_tok_s > 0 ? rateText(r.measured_tok_s) : '-'}
             {#if p !== null}<span class="badge {p >= 1 ? 'ok' : 'warn'}">{p >= 1 ? '+' : ''}{Math.round((p - 1) * 100)}%</span>{/if}
           </td>
@@ -98,7 +98,41 @@
   .act-inline {
     display: none;
   }
-  @container (max-width: 560px) {
+  @container (max-width: 760px) {
+    .runs,
+    .runs tbody {
+      display: block;
+    }
+    .runs thead {
+      display: none;
+    }
+    .runs tr {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      border-bottom: var(--edge) solid var(--line);
+      padding-bottom: var(--s2);
+    }
+    .runs td {
+      border-bottom: 0;
+      padding-bottom: 0;
+    }
+    .runs td:nth-child(1),
+    .runs td:nth-child(2) {
+      grid-column: 1 / -1;
+    }
+    .runs td:nth-child(2) {
+      padding-top: 0;
+    }
+    .runs td.r {
+      text-align: left;
+    }
+    .runs td.r::before {
+      content: attr(data-label);
+      display: block;
+      color: var(--muted);
+      font-size: var(--fs-sm);
+      font-family: inherit;
+    }
     .act-col {
       display: none;
     }
@@ -109,6 +143,7 @@
   }
   .runs {
     width: 100%;
+    table-layout: fixed;
     border-collapse: collapse;
     font-size: var(--fs-md);
   }
@@ -125,15 +160,39 @@
     border-bottom: var(--edge) solid var(--line);
     vertical-align: top;
   }
-  .name {
+  th:nth-child(1) {
+    width: 32%;
+  }
+  th:nth-child(3) {
+    width: 11%;
+  }
+  th:nth-child(4) {
+    width: 14%;
+  }
+  th:nth-child(5) {
+    width: 11%;
+  }
+  th,
+  td {
     overflow-wrap: anywhere;
   }
   .r {
     text-align: right;
-    white-space: nowrap;
+    white-space: normal;
+  }
+  .r .badge {
+    max-width: 100%;
+  }
+  td button {
+    max-width: 100%;
+    white-space: normal;
   }
   .chip {
     display: inline-block;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    vertical-align: top;
     margin: 0.15rem 0.25rem 0 0;
     font-size: var(--fs-sm);
     padding: 0.05rem 0.45rem;

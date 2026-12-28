@@ -149,6 +149,28 @@ int main() {
                              "http://169.254.169.254/", "http://2130706433/"})
         check(browser_navigation(url) == BrowserNavigation::Block, std::string("dangerous navigation blocked: ") + url);
 
+    for (const char * url : {"https://example.com/brake pads", "https://example.com/search?q=brake pads",
+                             "https://example.com?q=brake pads", "https://example.com/page#brake pads",
+                             "https://example.com#brake pads"}) {
+        check(browser_url_allowed(url), std::string("space in path, query or fragment allowed: ") + url);
+        check(browser_navigation(url) == BrowserNavigation::Allow, std::string("navigation with space allowed: ") + url);
+    }
+    for (const char * url : {"http s://example.com/", " https://example.com/", "https://exam ple.com/",
+                             "https://example.com :443/", "https://example.com:44 3/", "https://example.com ",
+                             "https://example.com\\@localhost/", "https://example.com\\.evil.com/",
+                             "https:\\\\example.com/", "http://localhost/brake pads", "http://127.0.0.1?q=brake pads"})
+        check(!browser_url_allowed(url), std::string("invalid authority or local URL blocked: ") + url);
+
+    for (const std::string & url : {std::string("https://example.com/\0tail", 25),
+                                    std::string("https://example.com/") + std::string(1, '\0'),
+                                    std::string("https://exa") + std::string(1, '\0') + "mple.com/",
+                                    std::string("https://example.com/?q=a\tb"),
+                                    std::string("https://example.com/#a\nb"),
+                                    std::string("https://example.com/") + std::string(1, '\x7f')}) {
+        check(!browser_url_allowed(url), "embedded NUL or control character blocked");
+        check(browser_navigation(url) == BrowserNavigation::Block, "navigation with NUL or control character blocked");
+    }
+
 #ifndef _WIN32
     WebViewFetcher f("");
     const BrowserPage p = f.fetch("https://example.com/", 403);

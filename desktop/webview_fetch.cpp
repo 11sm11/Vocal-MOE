@@ -28,6 +28,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <cwchar>
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
@@ -109,8 +110,13 @@ bool numeric_label(const std::string & s) {
 
 bool split_url(const std::string & url, std::string & host) {
     if (url.empty()) return false;
-    for (unsigned char c : url)
-        if (c <= 0x20 || c == 0x7f || c == '\\') return false;
+    const size_t scheme_end = url.find("://");
+    const size_t suffix_start = scheme_end == std::string::npos ? std::string::npos : url.find_first_of("/?#", scheme_end + 3);
+    for (size_t i = 0; i < url.size(); ++i) {
+        const unsigned char c = (unsigned char) url[i];
+        if (c < 0x20 || c == 0x7f || c == '\\') return false;
+        if (c == 0x20 && (suffix_start == std::string::npos || i < suffix_start)) return false;
+    }
     const size_t sep = url.find("://");
     if (sep == std::string::npos) return false;
     const std::string scheme = low(url.substr(0, sep));
@@ -358,10 +364,11 @@ std::wstring wide(const std::string & s) {
 
 std::string narrow(const wchar_t * w) {
     if (!w || !*w) return {};
-    const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    const int wlen = (int) wcslen(w);
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w, wlen, nullptr, 0, nullptr, nullptr);
     if (n <= 0) return {};
     std::string s((size_t) n, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
+    if (WideCharToMultiByte(CP_UTF8, 0, w, wlen, s.data(), n, nullptr, nullptr) != n) return {};
     return s;
 }
 

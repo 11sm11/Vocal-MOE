@@ -27,7 +27,7 @@
   import { desktopState } from './stores/desktop.svelte';
   import { prefs, PREVIEW_MAX, PREVIEW_MIN } from './stores/prefs.svelte';
   import { t } from './lib/text';
-  import { preview } from './stores/preview.svelte';
+  import { preview, BROWSER_DOCK_MIN_WIDTH } from './stores/preview.svelte';
   import { PreviewAutoOpen } from './lib/previewAuto';
   import { router } from './stores/router.svelte';
   import { server } from './stores/server.svelte';
@@ -37,6 +37,9 @@
   let width = $state(typeof window === 'undefined' ? 1280 : window.innerWidth);
   let narrow = $derived(width < 900);
   let previewBeside = $derived(width >= 1100 && !preview.fullscreen);
+  let rightBrowser = $derived(preview.browserDocked && !preview.browserMinimized && width >= BROWSER_DOCK_MIN_WIDTH);
+  let rightBeside = $derived(rightBrowser || previewBeside);
+  let browserMaxWidth = $derived(`calc(100% - ${prefs.sidebarCollapsed ? '3.75rem' : '17.5rem'} - 18rem)`);
 
   onMount(() => {
     prefs.apply();
@@ -218,8 +221,8 @@
 
 <ToolApproval />
 
-  {#if preview.open && router.route === 'chat'}
-    {#if previewBeside}
+  {#if (preview.open || rightBrowser) && router.route === 'chat'}
+    {#if rightBeside}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
       <div
         class="handle"
@@ -233,7 +236,13 @@
         onpointerdown={startResize}
         onkeydown={resizeKey}
       ></div>
-      <div class="preview" style:width="{prefs.previewWidth}px"><PreviewPane /></div>
+      <div class="preview" style:width="{prefs.previewWidth}px" style:max-width={rightBrowser ? browserMaxWidth : undefined}>
+        {#if rightBrowser}
+          <div class="browser-dock" bind:this={preview.browserTarget}></div>
+        {:else}
+          <PreviewPane />
+        {/if}
+      </div>
     {:else}
       <div class="preview overlay"><PreviewPane /></div>
     {/if}
@@ -357,6 +366,11 @@
     height: 100%;
     min-width: 0;
     animation: preview-slide var(--fast) var(--ease);
+  }
+  .browser-dock {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
   }
   /* Slides in from the right edge. */
   @keyframes preview-slide {

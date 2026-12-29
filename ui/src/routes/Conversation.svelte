@@ -20,7 +20,7 @@
   import { blocks, latestFile } from '../lib/items';
   import { LOGO } from '../lib/logo';
   import { agent } from '../stores/agent.svelte';
-  import { preview } from '../stores/preview.svelte';
+  import { preview, BROWSER_DOCK_MIN_WIDTH } from '../stores/preview.svelte';
   import { t, tp } from '../lib/text';
   import { server } from '../stores/server.svelte';
   import { CODE_CONTEXT_FULL, CODE_NO_MODEL, errorKey } from '../lib/api';
@@ -29,6 +29,7 @@
   import { voice } from '../stores/voice.svelte';
 
   let log: HTMLElement | undefined = $state();
+  let windowWidth = $state(typeof window === 'undefined' ? 1280 : window.innerWidth);
   let showSystem = $state(false);
   let view = $derived(blocks(agent.items));
   // The /imagine images kept with this conversation, each after the item it follows.
@@ -93,6 +94,8 @@
   }
 </script>
 
+<svelte:window bind:innerWidth={windowWidth} />
+
 <SystemPrompt bind:open={showSystem} />
 
 <div class="conversation">
@@ -102,7 +105,7 @@
     {#if agent.current && agent.mode !== 'ask'}<span class="badge {agent.mode === 'full' ? 'warn' : ''}">{t(`mode.${agent.mode}`)}</span>{/if}
     <span class="spacer"></span>
     <button type="button" class="ghost small" onclick={() => (showSystem = true)}>{t('system.show')}</button>
-    {#if file && !preview.open}
+    {#if file && (!preview.open || (preview.browserDocked && !preview.browserMinimized && windowWidth >= BROWSER_DOCK_MIN_WIDTH))}
       <button type="button" class="ghost small" onclick={() => preview.show(agent.currentId, file)}><Icon name="eye" size={15} />{t('preview.show')}</button>
     {/if}
   </header>

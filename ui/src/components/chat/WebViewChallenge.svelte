@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { preview, BROWSER_DOCK_MIN_WIDTH } from '../../stores/preview.svelte';
   import { api, fetchWebViewFrame } from '../../lib/api';
   import { agent } from '../../stores/agent.svelte';
   import { t } from '../../lib/text';
@@ -19,6 +20,11 @@
 
   let challenge = $state<WebViewChallengeState>(inactiveChallengeState());
   let fullscreen = $state(false);
+  let windowWidth = $state(typeof window === 'undefined' ? 1280 : window.innerWidth);
+  let canDock = $derived(windowWidth >= BROWSER_DOCK_MIN_WIDTH);
+  let minimized = $derived(preview.browserMinimized);
+  let docked = $derived(challenge.active && preview.browserDocked && !minimized && canDock);
+  let dockTarget = $derived(docked ? preview.browserTarget : undefined);
   let showKeyboard = $state(false);
   let pointerMode = $state<PointerMode>('tap');
   let frameUrl = $state('');
@@ -65,6 +71,33 @@
     streamSession = 0;
   }
 
+  function resetView() {
+    fullscreen = false;
+    preview.browserMinimized = false;
+    preview.browserDocked = false;
+  }
+
+  function placeBrowser(node: HTMLElement, initial: HTMLElement | undefined) {
+    const anchor = document.createComment('');
+    node.before(anchor);
+
+    function move(target: HTMLElement | undefined) {
+      if (target ? node.parentNode === target : anchor.nextSibling === node) return;
+      const focused = node.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
+      if (target) target.appendChild(node);
+      else anchor.after(node);
+      focused?.focus({ preventScroll: true });
+    }
+
+    move(initial);
+    return {
+      update: move,
+      destroy() {
+        anchor.remove();
+      },
+    };
+  }
+
   async function runStream(sessionId: number) {
     stopStream();
     const ac = new AbortController();
@@ -89,7 +122,7 @@
           }
         } else if (res.status === 404) {
           challenge = inactiveChallengeState();
-          fullscreen = false;
+          resetView();
           clearFrame();
           break;
         }
@@ -107,13 +140,14 @@
         const sessionChanged = !challenge.active || challenge.sessionId !== next.sessionId;
         challenge = next;
         closing = false;
-        if (sessionChanged || streamSession !== next.sessionId) {
+        if (sessionChanged) resetView();
+        if (!preview.browserMinimized && (sessionChanged || streamSession !== next.sessionId)) {
           void runStream(next.sessionId);
         }
       } else if (challenge.active) {
         stopStream();
         challenge = inactiveChallengeState();
-        fullscreen = false;
+        resetView();
         showKeyboard = false;
         closing = false;
         clearFrame();
@@ -140,16 +174,22 @@
       if (timer) clearTimeout(timer);
       stopStream();
       clearFrame();
+      preview.browserMinimized = false;
+      preview.browserDocked = false;
     };
   });
 
   $effect(() => {
     const el = stageEl;
-    if (!el || !activeSession) return;
+    if (!el || !activeSession || minimized) return;
+    // Measure again after moving between the chat, the right pane, and fullscreen.
+    void dockTarget;
+    void fullscreen;
     let last = '';
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const update = () => {
+      if (!el.isConnected || preview.browserMinimized) return;
       const rect = el.getBoundingClientRect();
       const size = browserViewportForDisplay(rect.width, rect.height);
       if (!size) return;
@@ -159,14 +199,18 @@
       sendInput({ type: 'resize', width: size.width, height: size.height });
     };
 
-    update();
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
+    const scheduleUpdate = () => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(update, 150);
-    }) : undefined;
+    };
+    const initialFrame = requestAnimationFrame(update);
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleUpdate) : undefined;
     observer?.observe(el);
+    window.addEventListener('resize', scheduleUpdate);
     return () => {
+      cancelAnimationFrame(initialFrame);
       observer?.disconnect();
+      window.removeEventListener('resize', scheduleUpdate);
       if (timer) clearTimeout(timer);
     };
   });
@@ -286,6 +330,23 @@
     void agent.send(t('webview.lookPrompt'));
   }
 
+  function minimize() {
+    fullscreen = false;
+    preview.browserMinimized = true;
+    stopStream();
+  }
+
+  function restore() {
+    preview.browserMinimized = false;
+    if (challenge.active) void runStream(challenge.sessionId);
+  }
+
+  function toggleDock() {
+    if (!preview.browserDocked && !canDock) return;
+    fullscreen = false;
+    preview.browserDocked = !preview.browserDocked;
+  }
+
   async function closeChallenge() {
     if (closing) return;
     closing = true;
@@ -296,17 +357,22 @@
     }
     stopStream();
     challenge = inactiveChallengeState();
-    fullscreen = false;
+    resetView();
     showKeyboard = false;
     closing = false;
     clearFrame();
   }
 </script>
 
+<svelte:window bind:innerWidth={windowWidth} />
+
 {#if challenge.active}
   <section
     class="wv-card"
     class:fullscreen
+    class:docked
+    class:minimized
+    use:placeBrowser={dockTarget}
     aria-label={label}
     role={fullscreen ? 'dialog' : 'region'}
     aria-modal={fullscreen ? 'true' : undefined}
@@ -314,9 +380,16 @@
     <header class="wv-head">
       <div class="wv-meta">
         <span class="wv-title">{label}</span>
-        {#if host}<span class="wv-host muted small" title={challenge.url}>{host}</span>{/if}
+        {#if minimized && (challenge.title || challenge.url)}
+          <span class="wv-host muted small" title={challenge.url || challenge.title}>{challenge.title || challenge.url}</span>
+        {:else if host}<span class="wv-host muted small" title={challenge.url}>{host}</span>{/if}
       </div>
       <div class="wv-actions">
+        {#if minimized}
+          <button type="button" class="ghost small" aria-expanded="false" onclick={restore}>
+            {t('webview.restore')}
+          </button>
+        {:else}
         <button
           type="button"
           class="ghost small"
@@ -350,6 +423,15 @@
         >
           {fullscreen ? t('webview.exitFullscreen') : t('webview.fullscreen')}
         </button>
+          <button type="button" class="ghost small" aria-expanded="true" onclick={minimize}>
+            {t('webview.minimize')}
+          </button>
+          {#if canDock}
+            <button type="button" class="ghost small" aria-pressed={docked} onclick={toggleDock}>
+              {docked ? t('webview.undock') : t('webview.dockRight')}
+            </button>
+          {/if}
+        {/if}
         <button
           type="button"
           class="primary small"
@@ -361,6 +443,7 @@
       </div>
     </header>
 
+    {#if !minimized}
     <div class="wv-stage" bind:this={stageEl} onwheel={onWheel}>
       {#if frameUrl}
         <img
@@ -396,6 +479,7 @@
         <button type="button" class="ghost small" onclick={() => sendSpecialKey('Tab')}>⇥</button>
       </div>
     {/if}
+    {/if}
   </section>
 {/if}
 
@@ -407,6 +491,14 @@
     border-radius: var(--r-md, 0.75rem);
     background: var(--surface, var(--bg));
     overflow: hidden;
+  }
+  .wv-card.docked {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    border: none;
+    border-left: var(--edge) solid var(--line);
+    border-radius: 0;
   }
   .wv-card.fullscreen {
     position: fixed;
@@ -470,7 +562,30 @@
     user-select: none;
     -webkit-user-select: none;
   }
-  .wv-card.fullscreen .wv-stage {
+  .wv-card.minimized .wv-head {
+    flex-wrap: nowrap;
+    padding-block: var(--s1);
+    border-bottom: none;
+  }
+  .wv-card.minimized .wv-meta {
+    flex: 1 1 0;
+    overflow: hidden;
+  }
+  .wv-card.minimized .wv-title {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .wv-card.minimized .wv-host {
+    flex: 1 1 0;
+  }
+  .wv-card.minimized .wv-actions {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+  .wv-card.fullscreen .wv-stage,
+  .wv-card.docked .wv-stage {
     flex: 1 1 0;
     height: auto;
     aspect-ratio: auto;

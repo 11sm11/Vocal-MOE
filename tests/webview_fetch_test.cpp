@@ -521,5 +521,92 @@ int main() {
         check(!parse_browser_action(BrowserActionKind::Scroll, "[]", a, err), "arguments must be an object");
     }
 
+    {
+        BrowserImageRequest image;
+        std::string err;
+        check(parse_browser_save_image(R"({"selector":" figure img "})", image, err) && image.selector == "figure img" &&
+                  !image.has_point, "browser_save_image accepts a selector");
+        check(parse_browser_save_image(R"({"text":"Red fox"})", image, err) && image.text == "Red fox",
+              "browser_save_image accepts text");
+        check(parse_browser_save_image(R"({"alt":"A sunset"})", image, err) && image.text == "A sunset",
+              "browser_save_image accepts alt");
+        check(parse_browser_save_image(R"({"x":0,"y":"40.5"})", image, err) && image.has_point &&
+                  image.x == 0 && image.y == 40.5, "browser_save_image accepts coordinates");
+        for (const char * bad : {"{}", "[]", "not json", R"({"selector":""})", R"({"selector":5})",
+                                 R"({"alt":false})", R"({"text":[]})", R"({"x":10})", R"({"y":10})",
+                                 R"({"x":-1,"y":2})", R"({"x":1,"y":20000})", R"({"x":"left","y":2})"})
+            check(!parse_browser_save_image(bad, image, err) && !err.empty(),
+                  std::string("browser_save_image rejects ") + bad);
+        const std::string long_selector(1001, 'a');
+        check(!parse_browser_save_image("{\"selector\":\"" + long_selector + "\"}", image, err),
+              "browser_save_image rejects an overly long selector");
+
+        std::string selector = "old";
+        check(parse_browser_read("{}", selector, err) && selector.empty(), "browser_read without a selector reads the whole page");
+        check(parse_browser_read(R"({"max_chars":1000})", selector, err) && selector.empty(),
+              "browser_read keeps its existing arguments");
+        check(parse_browser_read(R"({"selector":" main article "})", selector, err) && selector == "main article",
+              "browser_read accepts a selector");
+        check(parse_browser_read(R"({"selector":null})", selector, err) && selector.empty(),
+              "browser_read treats a null selector as omitted");
+        check(!parse_browser_read(R"({"selector":3})", selector, err) && !err.empty(),
+              "browser_read rejects a non-string selector");
+        check(!parse_browser_read(R"({"selector":"  "})", selector, err) && !err.empty(),
+              "browser_read rejects an empty selector");
+        check(!parse_browser_read("{\"selector\":\"" + long_selector + "\"}", selector, err),
+              "browser_read rejects an overly long selector");
+        check(!parse_browser_read("[]", selector, err), "browser_read arguments must be an object");
+    }
+
+    {
+        BrowserImageRequest image;
+        std::string err;
+        check(parse_browser_save_image(R"({"text":"a \"quoted\" image"})", image, err),
+              "browser_save_image accepts quoted text");
+        const std::string script = browser_save_image_script(image, "extract");
+        check(script.find("credentials: credentials") != std::string::npos &&
+                  script.find("get('include')") != std::string::npos &&
+                  script.find("toDataURL('image/png')") != std::string::npos,
+              "browser_save_image fetches with the page session and has a canvas fallback");
+        const std::string escaped = std::string("a ") + char(92) + "\"quoted" + char(92) + "\" image";
+        check(script.find(escaped) != std::string::npos,
+                  "browser_save_image escapes the target text in the page script");
+        const std::string read = browser_read_selector_script("#section");
+        check(read.find("\"#section\"") != std::string::npos && read.find("a[href]") != std::string::npos &&
+                  read.find("No element matches selector") != std::string::npos,
+              "browser_read selector script reads the selected element and its links");
+
+        // A PNG header for a 3 x 2 image.
+        std::string png = std::string("\x89PNG\r\n\x1a\n", 8);
+        png += std::string("\x00\x00\x00\x0dIHDR", 8);
+        png += std::string("\x00\x00\x00\x03\x00\x00\x00\x02", 8);
+        BrowserImageResult decoded;
+        check(decode_browser_image(R"({"ok":true,"png":"iVBORw0KGgoAAAANSUhEUgAAAAI="})", decoded) == false,
+              "browser_save_image rejects a truncated PNG");
+        const std::string conversion = browser_convert_image_script(png, "image/png");
+        const std::string begin = "const data = \"";
+        const size_t at = conversion.find(begin);
+        const size_t end = at == std::string::npos ? at : conversion.find('"', at + begin.size());
+        check(at != std::string::npos && end != std::string::npos, "image conversion script carries the image data");
+        if (at != std::string::npos && end != std::string::npos) {
+            const std::string encoded = conversion.substr(at + begin.size(), end - at - begin.size());
+            check(base64_decode(encoded) == png, "image conversion script preserves binary data");
+            check(decode_browser_image("{\"ok\":true,\"png\":\"" + encoded + "\"}", decoded) &&
+                      decoded.png == png && decoded.width == 3 && decoded.height == 2,
+                  "browser_save_image decodes PNG and reads its dimensions");
+        }
+        check(!decode_browser_image(R"({"ok":true,"png":"PGh0bWw+"})", decoded) && decoded.png.empty(),
+              "browser_save_image does not save non-PNG data as PNG");
+        check(!decode_browser_image(R"({"ok":false,"error":"No image"})", decoded) && decoded.error == "No image",
+              "browser_save_image preserves page errors");
+
+#if !defined(_WIN32)
+        WebViewFetcher browser("unused");
+        const BrowserImageResult none = browser.save_image_live(image);
+        check(!none.ok && none.error == "No live browser session is open. Call browser_open(url) first.",
+              "browser_save_image requires a live browser session");
+#endif
+    }
+
     return failures ? 1 : 0;
 }

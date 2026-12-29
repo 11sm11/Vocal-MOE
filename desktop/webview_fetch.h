@@ -118,6 +118,34 @@ bool parse_browser_action(BrowserActionKind kind, const std::string & args_json,
 // Scroll deltas in CSS pixels for a checked scroll action (positive y scrolls down).
 void browser_scroll_deltas(const BrowserAction & action, double & delta_x, double & delta_y);
 
+// A browser_save_image request, checked by parse_browser_save_image.
+struct BrowserImageRequest {
+    std::string selector;
+    std::string text; // matches an image's alt, title, aria-label or nearby caption
+    bool has_point = false;
+    double x = 0.0, y = 0.0;
+};
+
+struct BrowserImageResult {
+    bool ok = false;
+    std::string error;
+    std::string url, alt;
+    int width = 0, height = 0;
+    std::string png;
+};
+
+bool parse_browser_save_image(const std::string & args_json, BrowserImageRequest & out, std::string & error);
+// Reads the optional selector of browser_read; an omitted selector leaves selector empty.
+bool parse_browser_read(const std::string & args_json, std::string & selector, std::string & error);
+std::string browser_read_selector_script(const std::string & selector);
+// mode is "locate" (find the image) or "extract" (find and encode it).
+std::string browser_save_image_script(const BrowserImageRequest & request, const std::string & mode,
+                                      const std::string & expected = {});
+std::string browser_convert_image_script(const std::string & bytes, const std::string & mime,
+                                         int fallback_width = 0, int fallback_height = 0);
+// Decodes and checks a PNG returned by the page.
+bool decode_browser_image(const std::string & result_json, BrowserImageResult & out);
+
 // A persistent browser with its own profile, separate from the app's UI.
 class WebViewFetcher {
 public:
@@ -129,9 +157,11 @@ public:
     BrowserPage fetch(const std::string & url, int initial_status);
     // Persistent interactive co-browse session (stays open across turns until closed).
     BrowserPage open_live(const std::string & url);
-    BrowserPage read_live(std::string * out_screenshot_png = nullptr);
+    BrowserPage read_live(std::string * out_screenshot_png = nullptr, const std::string & selector = {});
     // Click, type or scroll in the live browser, then report the page and a viewport screenshot.
     BrowserActionResult act_live(const BrowserAction & action);
+    // Save an image from the live page as PNG.
+    BrowserImageResult save_image_live(const BrowserImageRequest & request);
     void resume();   // allow fetches when the tool server starts
     void cancel();   // interrupt a fetch, including one waiting for the person
     void shutdown(); // close the browser and join its thread

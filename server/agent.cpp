@@ -828,6 +828,15 @@ ChatRequest Agent::build_request(const json & conv, const std::string & system, 
                 if (is_generate && tool_item.value("state", "") == "done")
                     show_generated("The image the generate_image tool just made, as the person sees it in the chat:",
                                    generated_names_in(tool_item.value("result", "")));
+                // An image saved from a web page is one the person asked for: show it like a generated
+                // image, separately from the browser's temporary screenshots.
+                const std::string bsave = "browser_save_image";
+                const bool is_browser_save = tool_name == bsave || (tool_name.size() > bsave.size() + 1 &&
+                    tool_name.compare(tool_name.size() - bsave.size(), bsave.size(), bsave) == 0 &&
+                    tool_name[tool_name.size() - bsave.size() - 1] == '_');
+                if (is_browser_save && tool_item.value("state", "") == "done")
+                    show_generated("The image the browser_save_image tool saved from the web page, as the person sees it in the chat:",
+                                   generated_names_in(tool_item.value("result", "")));
                 const auto browser_kept = retained_browser.find(&tool_item);
                 const std::vector<std::string> browser_files =
                     browser_kept == retained_browser.end() ? std::vector<std::string>() : browser_kept->second;

@@ -1770,6 +1770,7 @@ static void external_agent_tests() {
 
 struct FakeMcp {
     bool browser_read = false;
+    bool browser_save_image = false;
     std::atomic<int> starts{0};
     std::atomic<bool> initialized{false};
     std::string protocol;
@@ -1815,6 +1816,7 @@ static McpHub::StartFn fake_mcp_start(FakeMcp & state) {
                                             {{"name", "browser_click"}},
                                             {{"name", "browser_type"}},
                                             {{"name", "browser_scroll"}}});
+                  if (state.browser_save_image) tools.push_back({{"name", "browser_save_image"}});
                   if (state.browser_read) tools.push_back({{"name", "browser_read"}});
                     a.reply(m, {{"tools", tools}});
             } else if (method == "tools/call") {
@@ -1825,7 +1827,7 @@ static McpHub::StartFn fake_mcp_start(FakeMcp & state) {
                                     {"text", "Generated the image in 3 s and saved it as img-1.png. It is shown to the "
                                              "person in the chat. [[vocalmoe-image:img-1.png]]"}}}}});
                 else if (tool == "browser_read" || tool == "browser_click" || tool == "browser_type" ||
-                         tool == "browser_scroll") {
+                         tool == "browser_scroll" || tool == "browser_save_image") {
                     const json args = p.value("arguments", json::object());
                     const std::string shot = args.is_object() ? args.value("shot", std::string("browser-1.png"))
                                                               : std::string("browser-1.png");
@@ -2643,6 +2645,76 @@ static void browser_screenshot_pruning_tests() {
           "browser pruning: parallel calls keep the last three screenshots and the generated image");
 }
 
+static void browser_save_image_feedback_tests() {
+    FakeMcp state;
+    state.browser_save_image = true;
+    state.browser_read = true;
+    auto hub = std::make_unique<McpHub>(mcp_servers({"srv"}), fake_mcp_start(state));
+    McpHub * h = hub.get();
+    bool vision = true;
+    auto rig = std::make_unique<Rig>(true, true, [h, &vision](AgentDeps & d) {
+        d.mcp = h;
+        d.vision = [&vision] { return vision; };
+    });
+    const fs::path dir = rig->data.path / "generated_images";
+    fs::create_directories(dir);
+    fs::remove(dir / "chats.json");
+    const std::string png = std::string("\x89PNG\r\n\x1a\n", 8);
+    const std::string saved = png + "saved image";
+    spit(dir / "saved-browser-100.png", saved);
+    for (int i = 1; i <= 4; ++i)
+        spit(dir / ("browser-" + std::to_string(i) + ".png"), png + "browser-" + std::to_string(i));
+    const auto images = [](const GenerateRequest & r) {
+        std::vector<std::string> out;
+        for (const ChatMessage & m : r.messages)
+            for (const ChatImage & im : m.images) out.push_back(im.bytes);
+        return out;
+    };
+
+    const std::string c = rig->conversation("full");
+    std::vector<Turn> turns = {{"", {call("srv_browser_save_image", {{"shot", "saved-browser-100.png"}})}}};
+    for (int i = 1; i <= 4; ++i)
+        turns.push_back({"", {call("srv_browser_read", {{"shot", "browser-" + std::to_string(i) + ".png"}})}});
+    turns.push_back({"Saved.", {}});
+    rig->say(turns);
+    json item;
+    rig->agent->send(c, "save the image", json::array(), false, false, item);
+    check(rig->wait_done(c), "browser_save_image: the run ends");
+    GenerateRequest r = rig->last_request();
+    check(images(r) == std::vector<std::string>({saved, png + "browser-2", png + "browser-3", png + "browser-4"}),
+          "browser_save_image: the saved image stays and does not count against the three browser screenshots");
+    bool placed = false;
+    for (size_t i = 1; i < r.messages.size(); ++i)
+        if (r.messages[i].role == "user" && !r.messages[i].images.empty() &&
+            r.messages[i].images[0].bytes == saved && r.messages[i].images[0].mime == "image/png" &&
+            r.messages[i].content.rfind("Screenshot of the", 0) != 0 &&
+            r.messages[i - 1].role == "tool" &&
+            r.messages[i - 1].content.find("[[vocalmoe-image:saved-browser-100.png]]") != std::string::npos)
+            placed = true;
+    check(placed, "browser_save_image: with a projector, the saved image follows its tool result");
+
+    for (int reply = 0; reply < 4; ++reply) {
+        rig->say({{"Follow-up reply.", {}}});
+        rig->agent->send(c, "tell me more", json::array(), false, false, item);
+        check(rig->wait_done(c), "browser_save_image: the follow-up run ends");
+    }
+    r = rig->last_request();
+    check(images(r) == std::vector<std::string>({saved}),
+          "browser_save_image: the saved image remains after browser screenshots expire");
+
+    vision = false;
+    const std::string text_only = rig->conversation("full");
+    rig->say({{"", {call("srv_browser_save_image", {{"shot", "saved-browser-100.png"}})}}, {"Saved.", {}}});
+    rig->agent->send(text_only, "save the image", json::array(), false, false, item);
+    check(rig->wait_done(text_only), "browser_save_image: the text-only run ends");
+    r = rig->last_request();
+    bool tool_seen = false;
+    for (const ChatMessage & m : r.messages)
+        tool_seen = tool_seen || (m.role == "tool" &&
+                    m.content.find("[[vocalmoe-image:saved-browser-100.png]]") != std::string::npos);
+    check(images(r).empty() && tool_seen, "browser_save_image: without a projector, the tool result stays text only");
+}
+
 int main() {
     confinement_tests();
     classifier_tests();
@@ -2672,6 +2744,7 @@ int main() {
     generated_image_feedback_tests();
     browser_action_feedback_tests();
     browser_screenshot_pruning_tests();
+    browser_save_image_feedback_tests();
     if (failures) {
         std::printf("\n%d check(s) FAILED\n", failures);
         return 1;

@@ -16,6 +16,7 @@ import {
   type Provider,
   type Workspace,
 } from '../lib/agent';
+import { ContextTracker } from '../lib/liveContext';
 import { BUSY_STATES, applyAgentEvent, lastUserItem, truncateFrom, upsertItem, upsertSummary, sortNewest, type AnswerFigures } from '../lib/items';
 import { LEGACY_INDEX_KEY, importLegacy } from '../lib/legacyImport';
 import { browserStorage, readKey } from '../lib/storage';
@@ -72,6 +73,9 @@ class AgentStore {
   answering = $state<Record<string, boolean>>({});
   /** The engine's summary of a local answer (its `done` event) and the context size then, by item id. */
   metrics = $state<Record<string, AnswerFigures>>({});
+  /** Tokens each conversation's local model last held, by conversation id. */
+  contextUsage = $state<Record<string, number>>({});
+  private contextTracker = new ContextTracker();
   /** How many conversations the first start moved from this browser to the server. */
   imported = $state(0);
 
@@ -440,6 +444,10 @@ class AgentStore {
   async remove(id: string): Promise<void> {
     try {
       await agentApi.deleteConversation(id);
+      if (id in this.contextUsage) {
+        const { [id]: _removed, ...rest } = this.contextUsage;
+        this.contextUsage = rest;
+      }
       this.conversations = this.conversations.filter((c) => c.id !== id);
       if (id === this.currentId) {
         this.newConversation();
@@ -463,6 +471,8 @@ class AgentStore {
   }
 
   private onEvent(ev: SseEvent): void {
+    const context = this.contextTracker.update(ev, { id: this.currentId, route: this.route });
+    if (context) this.contextUsage = { ...this.contextUsage, [context.id]: context.used };
     const { patch, notices } = applyAgentEvent(this, ev, { route: this.route, nCtx: server.info?.model?.n_ctx ?? 0 });
     Object.assign(this, patch);
     for (const n of notices) {

@@ -4,6 +4,7 @@
   // A step lists the group's settings, each saved as it is changed, the deeper ones folded. The plan's
   // notes - the facts it stood on - close the walk. Every word is the server's or the dictionary's.
   import { tick } from 'svelte';
+  import { CONTEXT_PARAM } from '../../lib/liveContext';
   import ConfigField from '../settings/ConfigField.svelte';
   import HelpButton from '../HelpButton.svelte';
   import Icon from '../Icon.svelte';
@@ -38,6 +39,52 @@
       el?.scrollIntoView({ block: 'center' });
     });
   });
+
+  // The conversation's context box lands here: wait until the field itself has loaded (the config
+  // can arrive after the plan), then open any fold around it, scroll to it and point it out.
+  const contextKey = $derived(server.info?.model?.ctx_advice?.param || CONTEXT_PARAM);
+  let contextLanded = '';
+  let highlighted = $state('');
+  let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const key = target;
+    if (!key || key !== contextKey) {
+      contextLanded = '';
+      return;
+    }
+    void plan;
+    if (key === contextLanded || !server.config) return;
+    const i = groupOfKey(groups, key);
+    if (i < 0 && !others.some((p) => p.key === key)) return;
+    let cancelled = false;
+    tick().then(() => {
+      if (cancelled) return;
+      const el = document.getElementById('param-' + key);
+      if (!el) return;
+      contextLanded = key;
+      for (let p: HTMLElement | null = el.parentElement; p; p = p.parentElement) {
+        if (p.tagName === 'DETAILS') (p as HTMLDetailsElement).open = true;
+      }
+      const row = el.closest<HTMLElement>('.field') ?? el;
+      row.scrollIntoView?.({ block: 'center' });
+      el.focus({ preventScroll: true });
+      highlighted = key;
+      clearTimeout(highlightTimer);
+      highlightTimer = setTimeout(() => (highlighted = ''), 2000);
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+  $effect(() => {
+    const key = highlighted;
+    if (!key) return;
+    const el = document.getElementById('param-' + key);
+    const row = el?.closest<HTMLElement>('.field') ?? el;
+    row?.classList.add('context-highlight');
+    return () => row?.classList.remove('context-highlight');
+  });
+  $effect(() => () => clearTimeout(highlightTimer));
 
   function go(i: number) {
     at = i;
@@ -132,6 +179,11 @@
 {/if}
 
 <style>
+  :global(.rows .field.context-highlight) {
+    outline: 2px solid var(--accent);
+    outline-offset: 4px;
+    border-radius: var(--radius-sm);
+  }
   /* The walk: the parts of the machine as numbered steps, each with its picture; the open one inked. */
   .path ol {
     list-style: none;

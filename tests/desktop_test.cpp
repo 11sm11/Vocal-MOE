@@ -451,6 +451,43 @@ int main() {
         check(!parse_browser_action(BrowserActionKind::Scroll, "[]", a, err), "arguments must be an object");
     }
 
+    {
+        BrowserImageRequest image;
+        std::string err;
+        check(parse_browser_save_image(R"({"selector":" figure img "})", image, err) && image.selector == "figure img" &&
+                  !image.has_point, "browser_save_image accepts a selector");
+        check(parse_browser_save_image(R"({"text":"Red fox"})", image, err) && image.text == "Red fox",
+              "browser_save_image accepts text");
+        check(parse_browser_save_image(R"({"alt":"A sunset"})", image, err) && image.text == "A sunset",
+              "browser_save_image accepts alt");
+        check(parse_browser_save_image(R"({"x":0,"y":"40.5"})", image, err) && image.has_point &&
+                  image.x == 0 && image.y == 40.5, "browser_save_image accepts coordinates");
+        for (const char * bad : {"{}", "[]", "not json", R"({"selector":""})", R"({"selector":5})",
+                                 R"({"alt":false})", R"({"text":[]})", R"({"x":10})", R"({"y":10})",
+                                 R"({"x":-1,"y":2})", R"({"x":1,"y":20000})", R"({"x":"left","y":2})"})
+            check(!parse_browser_save_image(bad, image, err) && !err.empty(),
+                  std::string("browser_save_image rejects ") + bad);
+        const std::string long_selector(1001, 'a');
+        check(!parse_browser_save_image("{\"selector\":\"" + long_selector + "\"}", image, err),
+              "browser_save_image rejects an overly long selector");
+
+        std::string selector = "old";
+        check(parse_browser_read("{}", selector, err) && selector.empty(), "browser_read without a selector reads the whole page");
+        check(parse_browser_read(R"({"max_chars":1000})", selector, err) && selector.empty(),
+              "browser_read keeps its existing arguments");
+        check(parse_browser_read(R"({"selector":" main article "})", selector, err) && selector == "main article",
+              "browser_read accepts a selector");
+        check(parse_browser_read(R"({"selector":null})", selector, err) && selector.empty(),
+              "browser_read treats a null selector as omitted");
+        check(!parse_browser_read(R"({"selector":3})", selector, err) && !err.empty(),
+              "browser_read rejects a non-string selector");
+        check(!parse_browser_read(R"({"selector":"  "})", selector, err) && !err.empty(),
+              "browser_read rejects an empty selector");
+        check(!parse_browser_read("{\"selector\":\"" + long_selector + "\"}", selector, err),
+              "browser_read rejects an overly long selector");
+        check(!parse_browser_read("[]", selector, err), "browser_read arguments must be an object");
+    }
+
     if (failures) {
         std::printf("\n%d check(s) FAILED\n", failures);
         return 1;

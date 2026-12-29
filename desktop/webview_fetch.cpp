@@ -772,6 +772,501 @@ void browser_scroll_deltas(const BrowserAction & action, double & delta_x, doubl
     else delta_y = action.amount;
 }
 
+
+bool parse_browser_save_image(const std::string & args_json, BrowserImageRequest & out, std::string & error) {
+    out = BrowserImageRequest{};
+    error.clear();
+    const nlohmann::json args = args_json.empty() ? nlohmann::json::object()
+                                                  : nlohmann::json::parse(args_json, nullptr, false);
+    if (args.is_discarded() || !args.is_object()) {
+        error = "The tool arguments must be a JSON object.";
+        return false;
+    }
+    std::string alt, text;
+    const auto get = [&](const char * key, std::string & value, size_t limit) {
+        if (!action_present(args, key)) return true;
+        if (!args[key].is_string()) {
+            error = std::string(key) + " must be a string.";
+            return false;
+        }
+        const std::string s = args[key].get<std::string>();
+        const size_t b = s.find_first_not_of(" \t\r\n");
+        value = b == std::string::npos ? std::string() : s.substr(b, s.find_last_not_of(" \t\r\n") - b + 1);
+        if (value.size() > limit) {
+            error = std::string(key) + " is too long (at most " + std::to_string(limit) + " characters).";
+            return false;
+        }
+        return true;
+    };
+    if (!get("selector", out.selector, 1000) || !get("text", text, 500) || !get("alt", alt, 500)) return false;
+    out.text = !alt.empty() ? alt : text;
+    const bool has_x = action_present(args, "x"), has_y = action_present(args, "y");
+    if (has_x != has_y) {
+        error = "Give both x and y (CSS pixel coordinates inside the viewport), or neither.";
+        return false;
+    }
+    if (has_x) {
+        if (!action_number(args["x"], out.x) || !action_number(args["y"], out.y) || out.x < 0.0 || out.y < 0.0 ||
+            out.x > 16384.0 || out.y > 16384.0) {
+            error = "x and y must be numbers between 0 and 16384 (CSS pixels).";
+            return false;
+        }
+        out.has_point = true;
+    }
+    if (out.selector.empty() && out.text.empty() && !out.has_point) {
+        error = "browser_save_image needs a target: selector, text, alt, or x and y.";
+        return false;
+    }
+    return true;
+}
+
+bool parse_browser_read(const std::string & args_json, std::string & selector, std::string & error) {
+    selector.clear();
+    error.clear();
+    const nlohmann::json args = args_json.empty() ? nlohmann::json::object()
+                                                  : nlohmann::json::parse(args_json, nullptr, false);
+    if (args.is_discarded() || !args.is_object()) {
+        error = "The tool arguments must be a JSON object.";
+        return false;
+    }
+    if (!action_present(args, "selector")) return true;
+    if (!args["selector"].is_string()) {
+        error = "selector must be a string (a CSS selector).";
+        return false;
+    }
+    const std::string s = args["selector"].get<std::string>();
+    const size_t b = s.find_first_not_of(" \t\r\n");
+    if (b == std::string::npos) {
+        error = "selector must not be empty; omit it to read the whole page.";
+        return false;
+    }
+    selector = s.substr(b, s.find_last_not_of(" \t\r\n") - b + 1);
+    if (selector.size() > 1000) {
+        selector.clear();
+        error = "selector is too long (at most 1000 characters).";
+        return false;
+    }
+    return true;
+}
+
+namespace {
+
+std::string script_json(const nlohmann::json & j) {
+    return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
+std::string json_text(const nlohmann::json & j, const char * key) {
+    if (!j.is_object()) return {};
+    const auto it = j.find(key);
+    return it != j.end() && it->is_string() ? it->get<std::string>() : std::string();
+}
+
+bool json_true(const nlohmann::json & j, const char * key) {
+    if (!j.is_object()) return false;
+    const auto it = j.find(key);
+    return it != j.end() && it->is_boolean() && it->get<bool>();
+}
+
+} // namespace
+
+std::string browser_read_selector_script(const std::string & selector) {
+    return "(() => {\nconst selector = " + script_json(selector) + ";\nreturn " +
+R"JS((() => {
+  let el;
+  try { el = document.querySelector(selector); }
+  catch (e) { return {ok: false, error: 'Invalid CSS selector: ' + selector}; }
+  if (!el) return {ok: false, error: 'No element matches selector ' + selector + '.'};
+  let text = '';
+  if (typeof el.innerText === 'string') text = el.innerText;
+  else text = el.textContent || '';
+  text = text.trim();
+  if (!text) {
+    const img = el.tagName.toLowerCase() === 'img' ? [el] : Array.from(el.querySelectorAll('img'));
+    text = img.map(i => i.getAttribute('alt') || '').filter(Boolean).join('\n');
+  }
+  const anchors = [];
+  if (el.matches('a[href]')) anchors.push(el);
+  for (const a of el.querySelectorAll('a[href]')) anchors.push(a);
+  const links = [];
+  const seen = new Set();
+  for (const a of anchors) {
+    const href = a.href || '';
+    if (!href || /^javascript:/i.test(href)) continue;
+    const label = String(a.innerText || a.textContent || a.getAttribute('aria-label') || a.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+    const key = label + '\n' + href;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    links.push('- ' + (label ? label + ': ' : '') + href);
+    if (links.length >= 100) break;
+  }
+  if (links.length) text += (text ? '\n\n' : '') + 'Links:\n' + links.join('\n');
+  return {ok: true, text: text.slice(0, 40000)};
+})())JS" + ";\n})()";
+}
+
+std::string browser_save_image_script(const BrowserImageRequest & request, const std::string & mode,
+                                      const std::string & expected) {
+    const nlohmann::json args = {{"selector", request.selector}, {"text", request.text},
+                                 {"has_point", request.has_point}, {"x", request.x}, {"y", request.y}};
+    const std::string & m = mode;
+    return "(() => {\nconst args = " + script_json(args) + ";\nconst mode = " + script_json(m) +
+           ";\nconst expected = " + script_json(expected) + ";\nreturn " +
+R"JS((async () => {
+  const limit = 16 * 1024 * 1024;
+  const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+  const lower = (s) => norm(s).toLowerCase();
+  const fail = (error) => ({ok: false, error: String(error)});
+  const bgOf = (el) => {
+    if (!el || el.nodeType !== 1) return '';
+    const bg = getComputedStyle(el).backgroundImage || '';
+    const re = /url\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|((?:\\.|[^)\\])*?))\s*\)/i;
+    const m = re.exec(bg);
+    if (!m) return '';
+    const raw = m[1] !== undefined ? m[1] : m[2] !== undefined ? m[2] : m[3];
+    return raw.replace(/\\([\s\S])/g, '$1');
+  };
+  const srcOf = (el) => {
+    if (!el || el.nodeType !== 1) return '';
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'img') return el.currentSrc || el.src || '';
+    if (tag === 'input' && String(el.type).toLowerCase() === 'image') return el.src || '';
+    if (tag === 'image' && el.namespaceURI === 'http://www.w3.org/2000/svg')
+      return el.href && (el.href.baseVal || el.href) || el.getAttribute('xlink:href') || '';
+    return bgOf(el);
+  };
+  const visible = (el) => {
+    const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    return r.width >= 1 && r.height >= 1 && s.visibility !== 'hidden' && s.display !== 'none';
+  };
+  const attributes = (el) => {
+    const out = [el.getAttribute('alt'), el.getAttribute('title'), el.getAttribute('aria-label')];
+    for (const id of norm(el.getAttribute('aria-labelledby')).split(' ')) {
+      const n = id ? document.getElementById(id) : null;
+      if (n) out.push(n.textContent);
+    }
+    return out.map(norm).filter(Boolean);
+  };
+  const captions = (el) => {
+    const out = [];
+    const fig = el.closest('figure');
+    if (fig) {
+      const caps = Array.from(fig.querySelectorAll('figcaption')).filter(c => c.closest('figure') === fig);
+      for (const c of caps) out.push(c.innerText || c.textContent || '');
+    }
+    for (const id of norm(el.getAttribute('aria-describedby')).split(' ')) {
+      const n = id ? document.getElementById(id) : null;
+      if (n) out.push(n.textContent || '');
+    }
+    let n = el;
+    for (let depth = 0; n && depth < 3 && n !== document.body; ++depth, n = n.parentElement) {
+      for (const sib of [n.nextElementSibling, n.previousElementSibling]) {
+        if (!sib || sib.querySelector('img') || sib.tagName.toLowerCase() === 'img') continue;
+        const t = norm(sib.innerText || sib.textContent);
+        if (t && t.length <= 300) out.push(t);
+      }
+      const p = n.parentElement;
+      if (p && p !== document.body && p !== document.documentElement && p.querySelectorAll('img').length <= 1) {
+        const t = norm(p.innerText || p.textContent);
+        if (t && t.length <= 300) out.push(t);
+      }
+    }
+    return out.map(norm).filter(Boolean);
+  };
+  function captionsFor(n, isImg) {
+    if (isImg) return captions(n);
+    // Background images: use their own figure caption and a directly following caption.
+    const out = [];
+    const fig = n.closest('figure');
+    if (fig) {
+      const c = Array.from(fig.children).find(x => x.tagName.toLowerCase() === 'figcaption');
+      if (c) out.push(c.innerText || c.textContent || '');
+    }
+    const t = norm(n.innerText || '');
+    if (t && t.length <= 300) out.push(t);
+    const next = n.nextElementSibling;
+    if (next && (next.tagName.toLowerCase() === 'figcaption' || /caption/i.test(String(next.className || '')))) {
+      const c = norm(next.innerText || next.textContent);
+      if (c && c.length <= 300) out.push(c);
+    }
+    return out;
+  }
+  let el = null;
+  let source = '';
+  const take = (candidate) => {
+    const s = srcOf(candidate);
+    if (!s) return false;
+    el = candidate;
+    source = s;
+    return true;
+  };
+  try {
+    if (args.selector) {
+      let found;
+      try { found = document.querySelector(args.selector); }
+      catch (e) { return fail('Invalid CSS selector: ' + args.selector); }
+      if (!found) return fail('No element matches selector ' + args.selector + '.');
+      if (!take(found)) {
+        const imgs = Array.from(found.querySelectorAll('img, input[type="image"], image'));
+        for (const n of imgs.filter(visible)) { if (take(n)) break; }
+        if (!el) for (const n of imgs) { if (take(n)) break; }
+        if (!el) for (const n of found.querySelectorAll('*')) { if (visible(n) && take(n)) break; }
+      }
+      if (!el) return fail('No image found in the element matching selector ' + args.selector + '.');
+    } else if (args.alt || args.text) {
+      const want = lower(args.alt || args.text);
+      let best = -1;
+      for (const n of document.querySelectorAll('body *')) {
+        const s = srcOf(n);
+        if (!s) continue;
+        const attrs = attributes(n).map(lower);
+        let score = -1;
+        if (attrs.some(a => a === want)) score = 100;
+        else if (attrs.some(a => a.includes(want))) score = 70;
+        if (score < 100) {
+          const isImg = n.tagName.toLowerCase() === 'img' || n.tagName.toLowerCase() === 'input';
+          {
+            const caps = captionsFor(n, isImg).map(lower);
+            if (caps.some(c => c === want)) score = Math.max(score, 90);
+            else if (caps.some(c => c.includes(want))) score = Math.max(score, 50);
+          }
+        }
+        if (score >= 0) {
+          score += visible(n) ? 1 : 0;
+          if (n.tagName.toLowerCase() === 'img') score += 0.5;
+          if (score > best) { best = score; el = n; source = s; }
+        }
+      }
+      if (!el) return fail('No image matches ' + JSON.stringify(args.alt || args.text) + '.');
+    } else if (args.has_point) {
+      if (args.x >= window.innerWidth || args.y >= window.innerHeight)
+        return fail('The target point is outside the viewport (' + window.innerWidth + ' x ' + window.innerHeight + ' CSS px).');
+      let stack = document.elementsFromPoint(args.x, args.y);
+      if (stack.length) {
+        let top = stack[0];
+        while (top && top.shadowRoot) {
+)JS"
+R"JS(          const inner = top.shadowRoot.elementFromPoint(args.x, args.y);
+          if (!inner || inner === top) break;
+          stack = [inner, ...stack];
+          top = inner;
+        }
+      }
+      for (const n of stack) {
+        if (n === document.body || n === document.documentElement) continue;
+        if (take(n)) break;
+      }
+      if (!el) {
+        const first = document.elementFromPoint(args.x, args.y);
+        if (first === document.body || first === document.documentElement) take(first);
+      }
+      if (!el) return fail('No image or background image at (' + args.x + ', ' + args.y + ').');
+    } else {
+      return fail('browser_save_image needs a target: selector, text, alt, or x and y.');
+    }
+    const url = new URL(source, document.baseURI).href;
+    if (!/^(https?:|data:|blob:)/i.test(url)) return fail('This image uses an unsupported address.');
+    const attrs = attributes(el);
+    const fig = el.closest('figure');
+    const cap = fig ? fig.querySelector('figcaption') : null;
+    const alt = attrs[0] || (cap ? norm(cap.innerText || cap.textContent) : '');
+    const rect = el.getBoundingClientRect();
+    const meta = {url: url, alt: alt.slice(0, 500), width: Math.round(rect.width), height: Math.round(rect.height)};
+    if (mode === 'locate') return Object.assign({ok: true}, meta);
+    if (expected && expected !== url) return fail('The selected image changed. Please try again.');
+
+    const withTimeout = (promise, ms, message) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(message)), ms);
+      Promise.resolve(promise).then(v => { clearTimeout(timer); resolve(v); }, e => { clearTimeout(timer); reject(e); });
+    });
+    const encode = (img) => {
+      const isSvg = img.tagName && img.tagName.toLowerCase() === 'image';
+      let w = img.naturalWidth || (img instanceof HTMLImageElement ? 0 : img.width) || 0;
+      let h = img.naturalHeight || (img instanceof HTMLImageElement ? 0 : img.height) || 0;
+      if (!w || !h || isSvg) {
+        w = w || Math.round(rect.width);
+        h = h || Math.round(rect.height);
+      }
+      if (!w || !h) throw new Error('The image has not loaded or has no dimensions.');
+      if (w > 16384 || h > 16384 || w * h > 40000000) throw new Error('The image is too large to save.');
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Could not create a canvas for the image.');
+      ctx.drawImage(img, 0, 0, w, h);
+      const data = canvas.toDataURL('image/png');
+      const prefix = 'data:image/png;base64,';
+      if (!data.startsWith(prefix)) throw new Error('Could not encode the image as PNG.');
+      const png = data.slice(prefix.length);
+      if (png.length > Math.ceil(limit / 3) * 4) throw new Error('The saved image is larger than 16 MB.');
+      return Object.assign({}, meta, {ok: true, png: png, width: w, height: h});
+    };
+    const loadImage = async (src) => {
+      const img = new Image();
+      await withTimeout(new Promise((resolve, reject) => {
+        img.onload = resolve;
+        img.onerror = () => reject(new Error('The resource could not be decoded as an image.'));
+        img.src = src;
+      }), 8000, 'Loading the image timed out.');
+      return img;
+    };
+    const fromBlob = async (blob) => {
+      if (blob.size > limit) throw new Error('The image is larger than 16 MB.');
+      const data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('Could not read the image data.'));
+        reader.readAsDataURL(blob);
+      });
+      const img = await loadImage(data);
+      return encode(img);
+    };
+    const errors = [];
+    const get = async (credentials) => {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = setTimeout(() => { if (controller) controller.abort(); }, 6000);
+      try {
+        const options = {credentials: credentials};
+        if (controller) options.signal = controller.signal;
+        const response = await fetch(url, options);
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const length = Number(response.headers.get('content-length') || 0);
+        if (length > limit) throw new Error('The image is larger than 16 MB.');
+        return await withTimeout(response.blob(), 6000, 'Downloading the image timed out.');
+      } finally { clearTimeout(timer); }
+    };
+    try {
+      const blob = await get('include');
+      return await fromBlob(blob);
+    } catch (e) {
+      errors.push(e && e.message ? e.message : String(e));
+    }
+    if (/^https?:/i.test(url)) {
+      try {
+        if (new URL(url).origin !== location.origin) {
+          const blob = await get('same-origin');
+          return await fromBlob(blob);
+        }
+      } catch (e) {
+        errors.push(e && e.message ? e.message : String(e));
+      }
+    }
+    try {
+      let img = el;
+      if (!(el instanceof HTMLImageElement) && el.tagName.toLowerCase() !== 'image') {
+        img = Array.from(document.images).find(i => (i.currentSrc || i.src) === url && i.complete && i.naturalWidth) || null;
+        if (!img) img = await loadImage(url);
+      } else if (el instanceof HTMLImageElement && (!el.complete || !el.naturalWidth)) {
+        await withTimeout(el.decode(), 5000, 'Loading the image timed out.');
+      }
+      return encode(img);
+    } catch (e) {
+      errors.push(e && e.message ? e.message : String(e));
+    }
+    return Object.assign({ok: false, fallback: true, error: errors.join('; ') || 'Could not read the image.'}, meta);
+  } catch (e) {
+    return fail(e && e.message ? e.message : e);
+  }
+})())JS" + ";\n})()";
+}
+
+std::string browser_convert_image_script(const std::string & bytes, const std::string & mime,
+                                         int fallback_width, int fallback_height) {
+    static const char table[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string b64;
+    b64.reserve((bytes.size() + 2) / 3 * 4);
+    for (size_t i = 0; i < bytes.size(); i += 3) {
+        const uint32_t n = (static_cast<uint32_t>(static_cast<unsigned char>(bytes[i])) << 16) |
+                           (i + 1 < bytes.size() ? static_cast<uint32_t>(static_cast<unsigned char>(bytes[i + 1])) << 8 : 0) |
+                           (i + 2 < bytes.size() ? static_cast<uint32_t>(static_cast<unsigned char>(bytes[i + 2])) : 0);
+        b64.push_back(table[(n >> 18) & 63]);
+        b64.push_back(table[(n >> 12) & 63]);
+        b64.push_back(i + 1 < bytes.size() ? table[(n >> 6) & 63] : '=');
+        b64.push_back(i + 2 < bytes.size() ? table[n & 63] : '=');
+    }
+    return "(() => {\nconst data = " + script_json(b64) + ";\nconst mime = " + script_json(mime) +
+           ";\nconst fallbackWidth = " + std::to_string(fallback_width) +
+           ";\nconst fallbackHeight = " + std::to_string(fallback_height) + ";\nreturn " +
+R"JS((async () => {
+  try {
+    const load = (src) => new Promise((resolve, reject) => {
+      const img = new Image();
+      const timer = setTimeout(() => reject(new Error('Loading the image timed out.')), 6000);
+      img.onload = () => { clearTimeout(timer); resolve(img); };
+      img.onerror = () => { clearTimeout(timer); reject(new Error('The resource could not be decoded as an image.')); };
+      img.src = src;
+    });
+    let img;
+    try { img = await load('data:' + mime + ';base64,' + data); }
+    catch (e) {
+      const bin = atob(data);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; ++i) bytes[i] = bin.charCodeAt(i);
+      const objectUrl = URL.createObjectURL(new Blob([bytes], {type: mime}));
+      try { img = await load(objectUrl); }
+      finally { URL.revokeObjectURL(objectUrl); }
+    }
+    const w = img.naturalWidth || fallbackWidth;
+    const h = img.naturalHeight || fallbackHeight;
+    if (!w || !h) throw new Error('The image has no dimensions.');
+    if (w > 16384 || h > 16384 || w * h > 40000000) throw new Error('The image is too large to save.');
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Could not create a canvas for the image.');
+    ctx.drawImage(img, 0, 0, w, h);
+    const result = canvas.toDataURL('image/png');
+    return {ok: true, png: result.slice(result.indexOf(',') + 1), width: w, height: h};
+  } catch (e) {
+    return {ok: false, error: String(e && e.message ? e.message : e)};
+  }
+})())JS" + ";\n})()";
+}
+
+bool decode_browser_image(const std::string & result_json, BrowserImageResult & out) {
+    out.png.clear();
+    const nlohmann::json j = nlohmann::json::parse(result_json, nullptr, false);
+    if (!j.is_object()) {
+        out.error = "Could not read the image from the current browser page.";
+        return false;
+    }
+    if (!json_true(j, "ok")) {
+        out.error = json_text(j, "error");
+        if (out.error.empty()) out.error = "Could not save the image.";
+        return false;
+    }
+    constexpr size_t limit = 16ull << 20;
+    const std::string encoded = json_text(j, "png");
+    if (encoded.empty() || encoded.size() > ((limit + 2) / 3) * 4) {
+        out.error = encoded.empty() ? "The browser returned no image data." : "The saved image is larger than 16 MB.";
+        return false;
+    }
+    std::string png = base64_decode(encoded);
+    static const char signature[] = "\x89PNG\r\n\x1a\n";
+    if (png.size() < 24 || png.size() > limit || png.compare(0, 8, signature, 8) != 0 ||
+        png.compare(12, 4, "IHDR") != 0) {
+        out.error = "The browser did not return a valid PNG image of at most 16 MB.";
+        return false;
+    }
+    const auto dimension = [&](size_t at) -> uint32_t {
+        uint32_t v = 0;
+        for (size_t i = 0; i < 4; ++i) v = (v << 8) | static_cast<unsigned char>(png[at + i]);
+        return v;
+    };
+    const uint32_t w = dimension(16), h = dimension(20);
+    if (w == 0 || h == 0 || w > 16384 || h > 16384) {
+        out.error = "The browser returned an image with invalid dimensions.";
+        return false;
+    }
+    out.png = std::move(png);
+    out.width = static_cast<int>(w);
+    out.height = static_cast<int>(h);
+    return true;
+}
+
+
 #if defined(_WIN32) && !defined(BMOE_WEBVIEW_FETCH_PORTABLE)
 
 namespace {
@@ -894,6 +1389,9 @@ std::string com_string(T * obj, F getter) {
 
 constexpr UINT kWake = WM_APP + 0x51;
 constexpr const wchar_t * kClass = L"VocalMOE.WebViewFetch";
+constexpr int kOffscreenX = -32000;
+constexpr int kOffscreenY = -32000;
+constexpr DWORD kOffscreenExStyle = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
 
 struct Snapshot {
     bool valid = false;
@@ -911,7 +1409,7 @@ struct WebViewFetcher::Impl {
     std::condition_variable cv;
     std::thread worker;
     HWND wake = nullptr;
-    enum class JobKind { None, Fetch, OpenLive, ReadLive, Action };
+    enum class JobKind { None, Fetch, OpenLive, ReadLive, Action, SaveImage };
     bool started = false, pending = false, done = false, quitting = false;
     std::atomic<bool> cancelled{false};
     JobKind request_kind = JobKind::None;
@@ -922,6 +1420,9 @@ struct WebViewFetcher::Impl {
     std::string result_png;
     BrowserAction request_action;
     BrowserActionResult result_action;
+    std::string request_read_selector;
+    BrowserImageRequest request_image;
+    BrowserImageResult result_image;
 
     // Remote challenge state shared between HTTP worker threads and the STA thread.
     mutable std::mutex remote_m;
@@ -1193,6 +1694,7 @@ struct WebViewFetcher::Impl {
                 outer = RECT{0, 0, pw, ph};
                 AdjustWindowRectEx(&outer, style, menu, ex_style);
             }
+            park_offscreen();
             changed = SetWindowPos(hwnd, nullptr, 0, 0, outer.right - outer.left, outer.bottom - outer.top,
                                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE;
             resize();
@@ -1705,13 +2207,27 @@ struct WebViewFetcher::Impl {
         return browser_wall(code, s.url, s.title, s.html, s.text);
     }
 
+    void park_offscreen() {
+        if (!hwnd) return;
+        RECT r{};
+        if (GetWindowRect(hwnd, &r) && r.left == kOffscreenX && r.top == kOffscreenY) return;
+        SetWindowPos(hwnd, nullptr, kOffscreenX, kOffscreenY, 0, 0,
+                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    void show_offscreen() {
+        // Keep the window shown so Chromium paints, but outside every monitor and
+        // without activating it.
+        park_offscreen();
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+
     void show() {
         SetWindowTextW(hwnd, L"Vocal MOE \u2014 Complete check or sign in (close when done)");
         resize();
         controller->put_IsVisible(TRUE);
-        ShowWindow(hwnd, SW_SHOWNORMAL);
-        SetForegroundWindow(hwnd);
-        controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        show_offscreen();
+        prepare_remote_input();
     }
 
     void clear_page() {
@@ -1816,7 +2332,7 @@ struct WebViewFetcher::Impl {
         SetWindowTextW(hwnd, L"Vocal MOE — Interactive browser (close when done)");
         resize();
         controller->put_IsVisible(TRUE);
-        ShowWindow(hwnd, SW_SHOWNORMAL);
+        show_offscreen();
         start_remote_session(cur_url, cur_title, "browse");
         out.ok = true;
         out.url = cur_url;
@@ -1824,7 +2340,7 @@ struct WebViewFetcher::Impl {
         return out;
     }
 
-    BrowserPage run_read_live(bool want_png, std::string & out_png) {
+    BrowserPage run_read_live(bool want_png, std::string & out_png, const std::string & selector = {}) {
         BrowserPage out;
         out_png.clear();
         if (!live_browse || !view || crashed) {
@@ -1841,6 +2357,21 @@ struct WebViewFetcher::Impl {
             out.error = blocked_error();
             out.final_error = true;
             return out;
+        }
+        if (!selector.empty()) {
+            const UINT64 before_nav = nav_id;
+            const nlohmann::json selected = eval_json(browser_read_selector_script(selector), Clock::now() + 4s);
+            if (!selected.is_object() || before_nav != nav_id) {
+                out.error = "Could not read the selected element of the current browser page (it may still be loading).";
+                return out;
+            }
+            if (!json_true(selected, "ok")) {
+                out.error = json_text(selected, "error");
+                if (out.error.empty()) out.error = "Could not read the element matching selector " + selector + ".";
+                return out;
+            }
+            snap.text = json_text(selected, "text");
+            snap.html.clear();
         }
         update_remote_metadata(snap.url, snap.title);
         current_viewport(out.viewport_width, out.viewport_height);
@@ -2029,6 +2560,226 @@ struct WebViewFetcher::Impl {
         const std::string label = found.is_object() ? found.value("label", "") : std::string();
         std::string out = tag.empty() ? "element" : tag;
         if (!label.empty()) out += " \"" + label + "\"";
+        return out;
+    }
+
+    // A synchronous DevTools call; null when the browser cannot complete it.
+    nlohmann::json browser_cdp_sync(const std::string & method, const nlohmann::json & params,
+                                    Clock::time_point deadline) {
+        if (!view || crashed || cancelled || Clock::now() >= deadline) return nullptr;
+        struct State {
+            bool done = false;
+            nlohmann::json value;
+        };
+        auto st = std::make_shared<State>();
+        const std::shared_ptr<bool> life = alive;
+        Com<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler> cb;
+        callback(cb, [life, st](HRESULT hr, LPCWSTR json_out) -> HRESULT {
+            st->done = true;
+            if (life && *life && SUCCEEDED(hr) && json_out)
+                st->value = nlohmann::json::parse(narrow(json_out), nullptr, false);
+            return S_OK;
+        });
+        const std::wstring wmethod = wide(method);
+        const std::wstring wparams = wide(script_json(params));
+        if (FAILED(view->CallDevToolsProtocolMethod(wmethod.c_str(), wparams.c_str(), cb.get()))) return nullptr;
+        while (!st->done && !cancelled && !crashed && Clock::now() < deadline) pump(20ms);
+        if (!st->done) return nullptr;
+        return std::move(st->value);
+    }
+
+    nlohmann::json browser_eval_async(const std::string & script, Clock::time_point deadline) {
+        const nlohmann::json params = {{"expression", script}, {"awaitPromise", true}, {"returnByValue", true}};
+        const nlohmann::json r = browser_cdp_sync("Runtime.evaluate", params, deadline);
+        if (!r.is_object() || r.contains("exceptionDetails") || !r.contains("result") || !r["result"].is_object())
+            return nullptr;
+        const auto & result_obj = r["result"];
+        return result_obj.contains("value") ? result_obj["value"] : nlohmann::json(nullptr);
+    }
+
+    BrowserImageResult run_save_image(const BrowserImageRequest & request) {
+        BrowserImageResult out;
+        const char * no_session = "No live browser session is open. Call browser_open(url) first.";
+        if (!live_browse || !view || crashed || closed_by_user) {
+            out.error = no_session;
+            return out;
+        }
+        if (blocked) {
+            out.error = blocked_error();
+            return out;
+        }
+        if (cancelled) {
+            out.error = "Browser session was cancelled.";
+            return out;
+        }
+        const UINT64 before_nav = nav_id;
+        const auto deadline = Clock::now() + 40s;
+        const auto interrupted = [&]() -> bool {
+            if (cancelled) out.error = "Browser session was cancelled.";
+            else if (!live_browse || !view || crashed || closed_by_user) out.error = no_session;
+            else if (blocked) out.error = blocked_error();
+            else if (before_nav != nav_id) out.error = "The browser page changed while saving the image. Please try again.";
+            else return false;
+            return true;
+        };
+        const std::string source = com_string(view.get(), &ICoreWebView2::get_Source);
+        if (!browser_url_allowed(source) || !allowed(source)) {
+            block(source);
+            out.error = blocked_error();
+            return out;
+        }
+
+        const nlohmann::json located = browser_eval_async(
+            browser_save_image_script(request, "locate"), std::min(deadline, Clock::now() + 5s));
+        if (interrupted()) return out;
+        if (!located.is_object()) {
+            out.error = "Could not look up the image (the page may still be loading).";
+            return out;
+        }
+        if (!json_true(located, "ok")) {
+            out.error = json_text(located, "error");
+            if (out.error.empty()) out.error = "The target image was not found.";
+            return out;
+        }
+        out.url = json_text(located, "url");
+        out.alt = json_text(located, "alt");
+        const std::string scheme = low(out.url.substr(0, out.url.find(':')));
+        const bool web = scheme == "http" || scheme == "https";
+        if (web) {
+            if (!browser_url_allowed(out.url) || !allowed(out.url)) {
+                out.error = "The image address is local, private, or invalid.";
+                return out;
+            }
+        } else if (scheme != "data" && scheme != "blob") {
+            out.error = "This image uses an unsupported address.";
+            return out;
+        }
+
+        const nlohmann::json extracted = browser_eval_async(
+            browser_save_image_script(request, "extract", out.url), std::min(deadline, Clock::now() + 25s));
+        if (interrupted()) return out;
+        if (extracted.is_object() && json_true(extracted, "ok")) {
+            out.ok = decode_browser_image(script_json(extracted), out);
+            return out;
+        }
+        if (extracted.is_object() && !json_true(extracted, "fallback")) {
+            out.error = json_text(extracted, "error");
+            if (out.error.empty()) out.error = "Could not save the image.";
+            return out;
+        }
+
+        // Cross-origin images may be displayed without allowing page scripts to read their pixels.
+        // Read those resources through the browser's DevTools interface instead.
+        constexpr size_t limit = 16ull << 20;
+        std::string bytes;
+        const nlohmann::json tree = browser_cdp_sync("Page.getFrameTree", nlohmann::json::object(),
+                                                     std::min(deadline, Clock::now() + 5s));
+        std::string frame_id;
+        if (tree.is_object() && tree.contains("frameTree") && tree["frameTree"].is_object() &&
+            tree["frameTree"].contains("frame"))
+            frame_id = json_text(tree["frameTree"]["frame"], "id");
+        if (!frame_id.empty()) {
+            std::vector<std::string> candidates{out.url};
+            const size_t fragment = out.url.find('#');
+            if (fragment != std::string::npos && web) candidates.push_back(out.url.substr(0, fragment));
+            for (const std::string & candidate : candidates) {
+                const nlohmann::json resource = browser_cdp_sync(
+                    "Page.getResourceContent", {{"frameId", frame_id}, {"url", candidate}},
+                    std::min(deadline, Clock::now() + 5s));
+                const std::string content = json_text(resource, "content");
+                if (!content.empty()) {
+                    if (content.size() > ((limit + 2) / 3) * 4) {
+                        out.error = "The image is larger than 16 MB.";
+                        return out;
+                    }
+                    bytes = json_true(resource, "base64Encoded") ? base64_decode(content) : content;
+                    break;
+                }
+                if (interrupted()) return out;
+            }
+            if (bytes.empty() && (web || scheme == "data")) {
+                const nlohmann::json loaded = browser_cdp_sync(
+                    "Network.loadNetworkResource",
+                    {{"frameId", frame_id}, {"url", out.url},
+                     {"options", {{"disableCache", false}, {"includeCredentials", true}}}},
+                    std::min(deadline, Clock::now() + 10s));
+                if (loaded.is_object() && loaded.contains("resource") && loaded["resource"].is_object()) {
+                    const auto & resource = loaded["resource"];
+                    const std::string stream = json_text(resource, "stream");
+                    int http_status = 200;
+                    if (resource.contains("httpStatusCode") && resource["httpStatusCode"].is_number())
+                        http_status = resource["httpStatusCode"].get<int>();
+                    const bool success = json_true(resource, "success") &&
+                                         (http_status == 0 || (http_status >= 200 && http_status < 300));
+                    bool too_large = false;
+                    if (success && !stream.empty()) {
+                        while (!cancelled && !crashed) {
+                            const nlohmann::json chunk = browser_cdp_sync(
+                                "IO.read", {{"handle", stream}, {"size", 256 * 1024}},
+                                std::min(deadline, Clock::now() + 5s));
+                            if (!chunk.is_object()) {
+                                bytes.clear();
+                                break;
+                            }
+                            const std::string data = json_text(chunk, "data");
+                            bytes += json_true(chunk, "base64Encoded") ? base64_decode(data) : data;
+                            if (bytes.size() > limit) {
+                                too_large = true;
+                                bytes.clear();
+                                break;
+                            }
+                            if (json_true(chunk, "eof")) break;
+                            if (data.empty()) {
+                                bytes.clear();
+                                break;
+                            }
+                        }
+                    }
+                    if (!stream.empty()) cdp_call("IO.close", nlohmann::json{{"handle", stream}}.dump());
+                    if (too_large) {
+                        out.error = "The image is larger than 16 MB.";
+                        return out;
+                    }
+                }
+            }
+        }
+        if (interrupted()) return out;
+        if (bytes.empty() || bytes.size() > limit) {
+            out.error = "Could not retrieve the image from the browser.";
+            const std::string why = json_text(extracted, "error");
+            if (!why.empty()) out.error += " " + why;
+            return out;
+        }
+        std::string mime = "image/png";
+        const auto starts = [&](const char * sig, size_t n) { return bytes.size() >= n && bytes.compare(0, n, sig, n) == 0; };
+        if (starts("\xff\xd8\xff", 3)) mime = "image/jpeg";
+        else if (starts("GIF87a", 6) || starts("GIF89a", 6)) mime = "image/gif";
+        else if (bytes.size() >= 12 && starts("RIFF", 4) && bytes.compare(8, 4, "WEBP") == 0) mime = "image/webp";
+        else if (starts("BM", 2)) mime = "image/bmp";
+        else if (starts("\x00\x00\x01\x00", 4)) mime = "image/x-icon";
+        else if (bytes.size() >= 12 && bytes.compare(4, 4, "ftyp") == 0) {
+            mime = bytes.compare(8, 4, "avif") == 0 || bytes.compare(8, 4, "avis") == 0 ? "image/avif" : "application/octet-stream";
+        } else if (!starts("\x89PNG\r\n\x1a\n", 8)) {
+            if (bytes.find("<svg") != std::string::npos) mime = "image/svg+xml";
+            else {
+                out.error = "The selected resource is not a supported image.";
+                return out;
+            }
+        }
+        const auto fallback_dimension = [&](const char * key) {
+            if (!located.contains(key) || !located[key].is_number()) return 0;
+            const double v = located[key].get<double>();
+            return std::isfinite(v) && v > 0 && v <= 16384 ? static_cast<int>(v) : 0;
+        };
+        const nlohmann::json converted = browser_eval_async(
+            browser_convert_image_script(bytes, mime, fallback_dimension("width"), fallback_dimension("height")),
+            std::min(deadline, Clock::now() + 15s));
+        if (interrupted()) return out;
+        if (!converted.is_object()) {
+            out.error = "Could not convert the image to PNG.";
+            return out;
+        }
+        out.ok = decode_browser_image(script_json(converted), out);
         return out;
     }
 
@@ -2346,7 +3097,7 @@ struct WebViewFetcher::Impl {
             wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
             wc.lpszClassName = kClass;
             RegisterClassExW(&wc);
-            hwnd = CreateWindowExW(0, kClass, L"Vocal MOE", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1280,
+            hwnd = CreateWindowExW(kOffscreenExStyle, kClass, L"Vocal MOE", WS_OVERLAPPEDWINDOW, kOffscreenX, kOffscreenY, 1280,
                                    720, nullptr, nullptr, instance, this);
             if (hwnd) {
                 int dpi = 96;
@@ -2356,7 +3107,7 @@ struct WebViewFetcher::Impl {
                     ReleaseDC(hwnd, dc);
                 }
                 RECT r{0, 0, MulDiv(1280, dpi, 96), MulDiv(720, dpi, 96)};
-                AdjustWindowRectEx(&r, WS_OVERLAPPEDWINDOW, FALSE, 0);
+                AdjustWindowRectEx(&r, WS_OVERLAPPEDWINDOW, FALSE, kOffscreenExStyle);
                 SetWindowPos(hwnd, nullptr, 0, 0, r.right - r.left, r.bottom - r.top,
                              SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
                 ShowWindow(hwnd, SW_HIDE);
@@ -2391,6 +3142,7 @@ struct WebViewFetcher::Impl {
                     BrowserPage p;
                     std::string png;
                     BrowserActionResult action_result;
+                    BrowserImageResult image_result;
                     try {
                         if (kind == JobKind::Fetch) {
                             p = run(url, initial);
@@ -2398,15 +3150,19 @@ struct WebViewFetcher::Impl {
                             p = run_open_live(url);
                             next_live_meta = Clock::now() + 1s;
                         } else if (kind == JobKind::ReadLive) {
-                            p = run_read_live(want_png, png);
+                            p = run_read_live(want_png, png, request_read_selector);
                         } else if (kind == JobKind::Action) {
                             action_result = run_action(request_action);
+                        } else if (kind == JobKind::SaveImage) {
+                            image_result = run_save_image(request_image);
                         }
                     } catch (const std::exception & e) {
                         p = BrowserPage{};
                         p.error = std::string("WebView2: ") + e.what();
                         action_result = BrowserActionResult{};
                         action_result.error = p.error;
+                        image_result = BrowserImageResult{};
+                        image_result.error = p.error;
                         close_browser();
                         active = false;
                         live_browse = false;
@@ -2416,6 +3172,8 @@ struct WebViewFetcher::Impl {
                         p.error = "WebView2 failed.";
                         action_result = BrowserActionResult{};
                         action_result.error = p.error;
+                        image_result = BrowserImageResult{};
+                        image_result.error = p.error;
                         close_browser();
                         active = false;
                         live_browse = false;
@@ -2426,6 +3184,8 @@ struct WebViewFetcher::Impl {
                         result = std::move(p);
                         result_png = std::move(png);
                         result_action = std::move(action_result);
+                        result_image = std::move(image_result);
+                        request_image = BrowserImageRequest{};
                         done = true;
                     }
                     cv.notify_all();
@@ -2568,7 +3328,7 @@ BrowserPage WebViewFetcher::open_live(const std::string & url) {
     return std::move(d.result);
 }
 
-BrowserPage WebViewFetcher::read_live(std::string * out_screenshot_png) {
+BrowserPage WebViewFetcher::read_live(std::string * out_screenshot_png, const std::string & selector) {
     Impl & d = *impl_;
     BrowserPage fail;
     std::unique_lock<std::timed_mutex> serial(d.fetch_m, std::defer_lock);
@@ -2582,6 +3342,7 @@ BrowserPage WebViewFetcher::read_live(std::string * out_screenshot_png) {
         return fail;
     }
     d.request_kind = Impl::JobKind::ReadLive;
+    d.request_read_selector = selector;
     d.request_url.clear();
     d.request_status = 0;
     d.request_want_png = out_screenshot_png != nullptr;
@@ -2616,6 +3377,31 @@ BrowserActionResult WebViewFetcher::act_live(const BrowserAction & action) {
     d.notify();
     d.cv.wait(lk, [&] { return d.done; });
     return std::move(d.result_action);
+}
+
+BrowserImageResult WebViewFetcher::save_image_live(const BrowserImageRequest & request) {
+    Impl & d = *impl_;
+    BrowserImageResult fail;
+    std::unique_lock<std::timed_mutex> serial(d.fetch_m, std::defer_lock);
+    if (!serial.try_lock_for(5s)) {
+        fail.error = "The WebView2 browser is busy right now.";
+        return fail;
+    }
+    std::unique_lock<std::mutex> lk(d.m);
+    if (!d.wake) {
+        fail.error = "No live browser session is open. Call browser_open(url) first.";
+        return fail;
+    }
+    d.request_kind = Impl::JobKind::SaveImage;
+    d.request_url.clear();
+    d.request_status = 0;
+    d.request_want_png = false;
+    d.request_image = request;
+    d.done = false;
+    d.pending = true;
+    d.notify();
+    d.cv.wait(lk, [&] { return d.done; });
+    return std::move(d.result_image);
 }
 
 void WebViewFetcher::resume() { impl_->cancelled = false; }
@@ -2735,7 +3521,7 @@ BrowserPage WebViewFetcher::open_live(const std::string &) {
     p.error = "WebView2 is not available on this platform.";
     return p;
 }
-BrowserPage WebViewFetcher::read_live(std::string *) {
+BrowserPage WebViewFetcher::read_live(std::string *, const std::string &) {
     BrowserPage p;
     p.error = "WebView2 is not available on this platform.";
     return p;
@@ -2743,6 +3529,11 @@ BrowserPage WebViewFetcher::read_live(std::string *) {
 BrowserActionResult WebViewFetcher::act_live(const BrowserAction &) {
     BrowserActionResult r;
     r.error = "WebView2 is not available on this platform.";
+    return r;
+}
+BrowserImageResult WebViewFetcher::save_image_live(const BrowserImageRequest &) {
+    BrowserImageResult r;
+    r.error = "No live browser session is open. Call browser_open(url) first.";
     return r;
 }
 void WebViewFetcher::resume() {}

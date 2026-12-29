@@ -1499,7 +1499,7 @@ CustomTool parse_custom(json o, const std::string & source) {
     static const std::regex name_re("^[a-z][a-z0-9_]{2,39}$");
     static const std::regex host_re("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$");
     static const std::set<std::string> reserved = {
-        "web_search", "web_fetch", "browser_open", "browser_read", "browser_click", "browser_type", "browser_scroll", "device_info", "get_location", "calendar_events", "read_clipboard",
+        "web_search", "web_fetch", "browser_open", "browser_read", "browser_click", "browser_type", "browser_scroll", "browser_save_image", "device_info", "get_location", "calendar_events", "read_clipboard",
         "tool_catalog", "create_tool", "install_tool",
         "read_file", "file_glob_search", "grep_search", "get_info", "write_file", "edit_file", "exec_shell_command", "use_skill"};
     if (!o.is_object()) throw Invalid("the definition is not a JSON object");
@@ -1934,13 +1934,14 @@ struct ToolServer::Impl {
                                {"url"}));
             out.push_back(tool(
                 "browser_open",
-                "Open or navigate the live interactive browser window to a URL so the user can view it, click links, and scroll in chat. Stays open across turns until closed. Then use browser_click, browser_type and browser_scroll to act on the page, and call browser_read whenever the user asks you to look at, see, or read the current browser page.",
+                "Open or navigate the live interactive browser window to a URL so the user can view it, click links, and scroll in chat. Stays open across turns until closed. Then use browser_click, browser_type and browser_scroll to act on the page, and call browser_read whenever the user asks you to look at, see, or read the current browser page. Use browser_save_image to save an image from the page and show it in chat.",
                 {{"url", prop("string", "The page's http or https URL")}},
                 {"url"}));
             out.push_back(tool(
                 "browser_read",
-                "Read the currently open interactive browser page (URL, title, viewport size, readable text, and a screenshot when vision is enabled). Call this whenever the user says look, see this, read this, or taps Look. Use browser_click, browser_type and browser_scroll to act on the page.",
-                {{"max_chars", prop("integer", "Most characters of page text to return, 500 to 10000 (default 6000)")}},
+                "Read the currently open interactive browser page (URL, title, viewport size, readable text, and a screenshot when vision is enabled). Call this whenever the user says look, see this, read this, or taps Look. Use browser_click, browser_type and browser_scroll to act on the page, and browser_save_image to save an image from the page and show it in chat. Give selector to read only one element and its links.",
+                {{"max_chars", prop("integer", "Most characters of page text to return, 500 to 10000 (default 6000)")},
+                 {"selector", prop("string", "Optional CSS selector; read only the first matching element's text and links. Omit to read the whole page.")}},
                 {}));
             out.push_back(tool(
                 "browser_click",
@@ -1972,6 +1973,15 @@ struct ToolServer::Impl {
                  {"delta_y", prop("number", "Vertical scroll in pixels (positive down); overrides direction and amount")},
                  {"x", prop("number", "Horizontal CSS pixel coordinate to scroll at (default viewport center)")},
                  {"y", prop("number", "Vertical CSS pixel coordinate to scroll at (default viewport center)")}},
+                {}));
+            out.push_back(tool(
+                "browser_save_image",
+                "Save an image from the live interactive browser opened by browser_open and show it inline in the chat. Target an image by CSS selector, by text or alt (its alt, title, aria-label or nearby caption), or by x and y in CSS pixels of the viewport (an image or background image). If several targets are given, selector is used first, then alt or text, then coordinates. Returns the image dimensions, source and saved path.",
+                {{"selector", prop("string", "CSS selector of the image or of an element containing it")},
+                 {"text", prop("string", "Text matching the image's alt, title, aria-label or nearby caption")},
+                 {"alt", prop("string", "Alternative text or caption describing the image")},
+                 {"x", prop("number", "Horizontal CSS pixel coordinate in the viewport")},
+                 {"y", prop("number", "Vertical CSS pixel coordinate in the viewport")}},
                 {}));
         }
         if (prefs.device)
@@ -2188,11 +2198,13 @@ struct ToolServer::Impl {
             }
             if (name == "browser_read") {
                 if (!browser) return {false, "Error: interactive browser is not available on this platform."};
-                std::string png;
-                const BrowserPage p = browser->read_live(&png);
+                std::string png, selector, why;
+                if (args.is_object() && args.contains("selector") && !parse_browser_read(args.dump(), selector, why))
+                    return {false, "Error: " + why};
+                const BrowserPage p = selector.empty() ? browser->read_live(&png) : browser->read_live(&png, selector);
                 if (!p.ok) return {false, "Error: " + p.error};
                 const size_t n = (size_t) std::max(500, std::min(10'000, int_arg(args, "max_chars", 6000)));
-                std::string text = !p.text.empty() ? trim(p.text) : html_to_text(p.html).body;
+                std::string text = !selector.empty() ? trim(p.text) : !p.text.empty() ? trim(p.text) : html_to_text(p.html).body;
                 if (text.size() > n) text = text.substr(0, n) + "\n...(truncated)";
                 std::string out = "URL: " + p.url + "\n";
                 if (!p.title.empty()) out += "Title: " + p.title + "\n";
@@ -2249,6 +2261,58 @@ struct ToolServer::Impl {
                         }
                     }
                 }
+                return {true, out};
+            }
+            if (name == "browser_save_image") {
+                if (!browser) return {false, "Error: interactive browser is not available on this platform."};
+                BrowserImageRequest request;
+                std::string why;
+                if (!parse_browser_save_image(args.dump(), request, why)) return {false, "Error: " + why};
+                if (data_dir.empty()) return {false, "Error: there is no data folder to save the image in."};
+                const BrowserImageResult image = browser->save_image_live(request);
+                if (!image.ok) return {false, "Error: " + image.error};
+                std::error_code ec;
+                const fs::path img_dir = fs::u8path(data_dir) / "generated_images";
+                fs::create_directories(img_dir, ec);
+                if (ec) return {false, "Error: could not create the folder for saved images."};
+                auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                              std::chrono::system_clock::now().time_since_epoch())
+                              .count();
+                std::string fname;
+                do {
+                    fname = "saved-browser-" + std::to_string(ms++) + ".png";
+                } while (fs::exists(img_dir / fname, ec) && !ec);
+                const fs::path saved = img_dir / fname;
+                std::ofstream f(saved, std::ios::binary);
+                if (!f) return {false, "Error: could not save the image."};
+                f.write(image.png.data(), static_cast<std::streamsize>(image.png.size()));
+                f.close();
+                if (!f) {
+                    fs::remove(saved, ec);
+                    return {false, "Error: could not save the image."};
+                }
+                // Page-provided text must not introduce another image marker into the chat.
+                const auto clean = [](std::string s) {
+                    for (char & c : s)
+                        if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) c = ' ';
+                    for (size_t at = s.find("[[vocalmoe-image:"); at != std::string::npos;
+                         at = s.find("[[vocalmoe-image:", at))
+                        s.replace(at, 1, "(");
+                    if (s.size() > 2000) {
+                        size_t n = 2000;
+                        while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) --n;
+                        s = s.substr(0, n) + "...";
+                    }
+                    return s;
+                };
+                std::string out = "Saved image (" + std::to_string(image.width) + " x " +
+                                  std::to_string(image.height) + " px) from the browser page.\n";
+                const std::string prefix = lower(image.url.substr(0, 5));
+                out += "Source: " + (prefix == "data:" ? std::string("(embedded data URL)") : clean(image.url)) + "\n";
+                if (!image.alt.empty()) out += "Alt/description: " + clean(image.alt) + "\n";
+                const auto path = saved.u8string();
+                out += "Saved to: " + std::string(path.begin(), path.end()) + "\n";
+                out += "[[vocalmoe-image:" + fname + "]]";
                 return {true, out};
             }
             if (name == "device_info") return device_info();

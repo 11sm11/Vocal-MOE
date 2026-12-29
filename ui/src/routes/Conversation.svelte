@@ -16,6 +16,7 @@
   import Waiting from '../components/chat/Waiting.svelte';
   import { modelTitle } from '../lib/modelName';
   import { contextAdvice } from '../lib/context';
+  import { CONTEXT_PARAM, contextUsageText } from '../lib/liveContext';
   import { justEnded } from '../lib/ended.svelte';
   import { blocks, latestFile } from '../lib/items';
   import { LOGO } from '../lib/logo';
@@ -24,7 +25,7 @@
   import { t, tp } from '../lib/text';
   import { server } from '../stores/server.svelte';
   import { CODE_CONTEXT_FULL, CODE_NO_MODEL, errorKey } from '../lib/api';
-  import { href } from '../lib/route';
+  import { href, keyHref } from '../lib/route';
   import { decisions } from '../stores/decisions.svelte';
   import { voice } from '../stores/voice.svelte';
 
@@ -54,6 +55,24 @@
     return ended.since && last?.kind === 'assistant' && !!last.text && !agent.actionError;
   });
   let ctx = $derived(contextAdvice(server.info?.model, server.params));
+  let contextKey = $derived(server.info?.model?.ctx_advice?.param || CONTEXT_PARAM);
+  let contextLimit = $derived(server.info?.model?.n_ctx ?? 0);
+  let contextUsed = $derived.by(() => {
+    if (!agent.currentId) return 0;
+    const tracked = agent.contextUsage[agent.currentId];
+    if (tracked !== undefined) return tracked;
+    for (let i = agent.items.length - 1; i >= 0; i--) {
+      const n = agent.metrics[agent.items[i].id]?.summary.n_past;
+      if (typeof n === 'number' && Number.isFinite(n) && n >= 0) return n;
+    }
+    return 0;
+  });
+  let contextText = $derived(contextUsageText(contextUsed, contextLimit));
+  let contextTitle = $derived(
+    (contextLimit > 0
+      ? t('figure.context') + ': ' + t('figure.context.value', { used: contextUsed.toLocaleString('en'), total: contextLimit.toLocaleString('en') }) + '. '
+      : '') + t('context.openWizard'),
+  );
   let ws = $derived(agent.workspaces.find((w) => w.id === agent.workspace) ?? null);
   // Questions to try on an empty conversation, once a model can answer them.
   const TRIES = ['conversation.try.1', 'conversation.try.2', 'conversation.try.3'] as const;
@@ -105,6 +124,7 @@
     {#if agent.current && agent.mode !== 'ask'}<span class="badge {agent.mode === 'full' ? 'warn' : ''}">{t(`mode.${agent.mode}`)}</span>{/if}
     <span class="spacer"></span>
     <button type="button" class="ghost small" onclick={() => (showSystem = true)}>{t('system.show')}</button>
+    <a class="button small context-box figure" href={keyHref('plan', contextKey)} title={contextTitle} aria-label={contextText + '. ' + contextTitle}>{contextText}</a>
     {#if file && (!preview.open || (preview.browserDocked && !preview.browserMinimized && windowWidth >= BROWSER_DOCK_MIN_WIDTH))}
       <button type="button" class="ghost small" onclick={() => preview.show(agent.currentId, file)}><Icon name="eye" size={15} />{t('preview.show')}</button>
     {/if}
@@ -240,6 +260,11 @@
     gap: var(--s2);
     min-height: 3rem;
     padding: 0 var(--s4);
+  }
+  .context-box {
+    flex: none;
+    white-space: nowrap;
+    text-decoration: none;
   }
   .head h1 {
     margin: 0;

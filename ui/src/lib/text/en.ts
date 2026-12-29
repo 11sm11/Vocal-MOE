@@ -478,6 +478,7 @@ export const en = {
   'preview.open': 'Preview',
   'preview.show': 'Preview the latest file',
   'system.show': 'System prompt',
+  'context.openWizard': 'Open the context window setting in the Wizard',
   'system.title': 'System prompt',
   'system.lead': 'Instructions the model reads before this conversation. Leave it empty for none.',
   'system.placeholder': 'For example: answer briefly, in plain words.',

@@ -1499,7 +1499,7 @@ CustomTool parse_custom(json o, const std::string & source) {
     static const std::regex name_re("^[a-z][a-z0-9_]{2,39}$");
     static const std::regex host_re("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$");
     static const std::set<std::string> reserved = {
-        "web_search", "web_fetch", "browser_open", "browser_read", "device_info", "get_location", "calendar_events", "read_clipboard",
+        "web_search", "web_fetch", "browser_open", "browser_read", "browser_click", "browser_type", "browser_scroll", "device_info", "get_location", "calendar_events", "read_clipboard",
         "tool_catalog", "create_tool", "install_tool",
         "read_file", "file_glob_search", "grep_search", "get_info", "write_file", "edit_file", "exec_shell_command", "use_skill"};
     if (!o.is_object()) throw Invalid("the definition is not a JSON object");
@@ -1934,13 +1934,44 @@ struct ToolServer::Impl {
                                {"url"}));
             out.push_back(tool(
                 "browser_open",
-                "Open or navigate the live interactive browser window to a URL so the user can view it, click links, and scroll in chat. Stays open across turns until closed. Call browser_read whenever the user asks you to look at, see, or read the current browser page.",
+                "Open or navigate the live interactive browser window to a URL so the user can view it, click links, and scroll in chat. Stays open across turns until closed. Then use browser_click, browser_type and browser_scroll to act on the page, and call browser_read whenever the user asks you to look at, see, or read the current browser page.",
                 {{"url", prop("string", "The page's http or https URL")}},
                 {"url"}));
             out.push_back(tool(
                 "browser_read",
-                "Read the currently open interactive browser page (URL, title, readable text, and a screenshot when vision is enabled). Call this whenever the user says look, see this, read this, or taps Look.",
+                "Read the currently open interactive browser page (URL, title, viewport size, readable text, and a screenshot when vision is enabled). Call this whenever the user says look, see this, read this, or taps Look. Use browser_click, browser_type and browser_scroll to act on the page.",
                 {{"max_chars", prop("integer", "Most characters of page text to return, 500 to 10000 (default 6000)")}},
+                {}));
+            out.push_back(tool(
+                "browser_click",
+                "Click in the live interactive browser opened by browser_open. Target an element by CSS selector or visible text, or by x and y in CSS pixels of the viewport. Returns the page URL, title, viewport size and a screenshot when vision is enabled.",
+                {{"selector", prop("string", "CSS selector of the element to click")},
+                 {"text", prop("string", "Visible text, aria-label or placeholder of the link, button or other clickable element")},
+                 {"x", prop("number", "Horizontal CSS pixel coordinate in the viewport")},
+                 {"y", prop("number", "Vertical CSS pixel coordinate in the viewport")},
+                 {"button", prop("string", "left (default), right or middle")},
+                 {"double_click", prop("boolean", "Double-click instead of a single click (default false)")}},
+                {}));
+            out.push_back(tool(
+                "browser_type",
+                "Type text or press a key in the live interactive browser opened by browser_open. Optionally focus an element first by CSS selector or x and y. Returns the page URL, title, viewport size and a screenshot when vision is enabled.",
+                {{"text", prop("string", "Text to type into the focused element")},
+                 {"selector", prop("string", "CSS selector of the element to click and focus first")},
+                 {"x", prop("number", "Horizontal CSS pixel coordinate to click and focus first")},
+                 {"y", prop("number", "Vertical CSS pixel coordinate to click and focus first")},
+                 {"clear", prop("boolean", "Select all and delete the field's current contents before typing (default false)")},
+                 {"press_enter", prop("boolean", "Press Enter after typing (default false)")},
+                 {"key", prop("string", "Special key to press after typing: Enter, Tab, Escape, Backspace, ArrowDown, ArrowUp, ArrowLeft, ArrowRight or Space")}},
+                {}));
+            out.push_back(tool(
+                "browser_scroll",
+                "Scroll the live interactive browser opened by browser_open. Returns the page URL, title, viewport size and a screenshot when vision is enabled.",
+                {{"direction", prop("string", "down (default), up, left or right")},
+                 {"amount", prop("integer", "Pixels to scroll, 50 to 4000 (default 500)")},
+                 {"delta_x", prop("number", "Horizontal scroll in pixels (positive right); overrides direction and amount")},
+                 {"delta_y", prop("number", "Vertical scroll in pixels (positive down); overrides direction and amount")},
+                 {"x", prop("number", "Horizontal CSS pixel coordinate to scroll at (default viewport center)")},
+                 {"y", prop("number", "Vertical CSS pixel coordinate to scroll at (default viewport center)")}},
                 {}));
         }
         if (prefs.device)
@@ -2152,7 +2183,7 @@ struct ToolServer::Impl {
                 if (!p.ok) return {false, "Error: " + p.error};
                 std::string msg = "Opened interactive browser at " + p.url;
                 if (!p.title.empty()) msg += " (" + p.title + ")";
-                msg += ". The user can now click links and scroll in chat; call browser_read when they ask you to look or read the page.";
+                msg += ". The user can now click links and scroll in chat; use browser_click, browser_type and browser_scroll to act on the page, and call browser_read when they ask you to look or read the page.";
                 return {true, msg};
             }
             if (name == "browser_read") {
@@ -2165,6 +2196,9 @@ struct ToolServer::Impl {
                 if (text.size() > n) text = text.substr(0, n) + "\n...(truncated)";
                 std::string out = "URL: " + p.url + "\n";
                 if (!p.title.empty()) out += "Title: " + p.title + "\n";
+                if (p.viewport_width > 0 && p.viewport_height > 0)
+                    out += "Viewport: " + std::to_string(p.viewport_width) + " x " + std::to_string(p.viewport_height) +
+                           " CSS px\n";
                 out += "\n" + (text.empty() ? std::string("(no readable text on page)") : text);
                 if (!png.empty() && !data_dir.empty()) {
                     std::error_code ec;
@@ -2179,6 +2213,39 @@ struct ToolServer::Impl {
                         if (f) {
                             f.write(png.data(), static_cast<std::streamsize>(png.size()));
                             if (f.good()) out += "\n[[vocalmoe-image:" + fname + "]]";
+                        }
+                    }
+                }
+                return {true, out};
+            }
+            if (name == "browser_click" || name == "browser_type" || name == "browser_scroll") {
+                if (!browser) return {false, "Error: interactive browser is not available on this platform."};
+                const BrowserActionKind kind = name == "browser_click" ? BrowserActionKind::Click
+                                               : name == "browser_type" ? BrowserActionKind::Type
+                                                                        : BrowserActionKind::Scroll;
+                BrowserAction action;
+                std::string why;
+                if (!parse_browser_action(kind, args.dump(), action, why)) return {false, "Error: " + why};
+                const BrowserActionResult a = browser->act_live(action);
+                if (!a.ok) return {false, "Error: " + a.error};
+                std::string out = a.summary + "\nURL: " + a.url + "\n";
+                if (!a.title.empty()) out += "Title: " + a.title + "\n";
+                if (a.viewport_width > 0 && a.viewport_height > 0)
+                    out += "Viewport: " + std::to_string(a.viewport_width) + " x " + std::to_string(a.viewport_height) +
+                           " CSS px\n";
+                if (!a.screenshot_png.empty() && !data_dir.empty()) {
+                    std::error_code ec;
+                    const fs::path img_dir = fs::u8path(data_dir) / "generated_images";
+                    fs::create_directories(img_dir, ec);
+                    if (!ec) {
+                        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                            std::chrono::system_clock::now().time_since_epoch())
+                                            .count();
+                        const std::string fname = "browser-" + std::to_string(ms) + ".png";
+                        std::ofstream f(img_dir / fname, std::ios::binary);
+                        if (f) {
+                            f.write(a.screenshot_png.data(), static_cast<std::streamsize>(a.screenshot_png.size()));
+                            if (f.good()) out += "[[vocalmoe-image:" + fname + "]]";
                         }
                     }
                 }

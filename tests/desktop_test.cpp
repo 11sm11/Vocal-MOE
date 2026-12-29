@@ -5,6 +5,7 @@
 // Checks are explicit (not <cassert>): the Release build defines NDEBUG, which compiles assert out.
 
 #include "app_core.h"
+#include "webview_fetch.h"
 #include "mcp_config.h"
 
 #include <cstdio>
@@ -363,6 +364,8 @@ static void mcp_backup_tests() {
     fs::remove_all(dir, ec);
 }
 
+using namespace bmoe::desktop::tools;
+
 int main() {
     prefs_tests();
     origin_tests();
@@ -371,6 +374,83 @@ int main() {
     launch_tests();
     mcp_config_tests();
     mcp_backup_tests();
+
+    {
+        BrowserAction a;
+        std::string err;
+        check(!parse_browser_action(BrowserActionKind::Click, "{}", a, err) && err.find("target") != std::string::npos,
+              "browser_click without a target is rejected");
+        check(parse_browser_action(BrowserActionKind::Click, R"({"selector":"  #go "})", a, err) && a.selector == "#go",
+              "browser_click accepts a selector");
+        check(parse_browser_action(BrowserActionKind::Click, R"({"text":"Sign in"})", a, err) && a.text == "Sign in" &&
+                  a.button == "left" && !a.double_click,
+              "browser_click accepts visible text with left single click by default");
+        check(parse_browser_action(BrowserActionKind::Click,
+                                   R"({"x":120,"y":"40.5","button":"Right","double_click":true})", a, err) &&
+                  a.has_point && a.x == 120 && a.y == 40.5 && a.button == "right" && a.double_click,
+              "browser_click accepts coordinates, button and double_click");
+        check(!parse_browser_action(BrowserActionKind::Click, R"({"x":10})", a, err), "browser_click needs both x and y");
+        check(!parse_browser_action(BrowserActionKind::Click, R"({"x":-1,"y":2})", a, err),
+              "browser_click rejects negative coordinates");
+        check(!parse_browser_action(BrowserActionKind::Click, R"({"text":"a","button":"up"})", a, err),
+              "browser_click rejects an unknown button");
+        check(!parse_browser_action(BrowserActionKind::Click, R"({"selector":5})", a, err),
+              "browser_click rejects a non-string selector");
+
+        check(!parse_browser_action(BrowserActionKind::Type, "{}", a, err) && err.find("text") != std::string::npos,
+              "browser_type without text or key is rejected");
+        check(!parse_browser_action(BrowserActionKind::Type, R"({"clear":true})", a, err),
+              "browser_type with only clear is rejected");
+        check(parse_browser_action(BrowserActionKind::Type,
+                                   R"({"text":"hello","selector":"input[name=q]","clear":true,"press_enter":"true"})", a,
+                                   err) &&
+                  a.has_text && a.text == "hello" && a.selector == "input[name=q]" && a.clear && a.press_enter,
+              "browser_type accepts text, selector, clear and press_enter");
+        check(parse_browser_action(BrowserActionKind::Type, R"({"key":"esc"})", a, err) && a.key == "Escape" && !a.has_text,
+              "browser_type accepts a special key alone");
+        check(parse_browser_action(BrowserActionKind::Type, R"({"key":"arrowdown","x":5,"y":6})", a, err) &&
+                  a.key == "ArrowDown" && a.has_point,
+              "browser_type accepts a key and a focus point");
+        check(!parse_browser_action(BrowserActionKind::Type, R"({"key":"F5"})", a, err),
+              "browser_type rejects an unsupported key");
+        check(!parse_browser_action(BrowserActionKind::Type, R"({"text":"x","clear":"maybe"})", a, err),
+              "browser_type rejects a non-boolean clear");
+        check(parse_browser_action(BrowserActionKind::Type, R"({"text":""})", a, err) && a.has_text && a.text.empty(),
+              "browser_type accepts empty text when text is given");
+
+        double dx = 0, dy = 0;
+        check(parse_browser_action(BrowserActionKind::Scroll, "{}", a, err) && a.direction == "down" && a.amount == 500,
+              "browser_scroll defaults to down by 500 px");
+        browser_scroll_deltas(a, dx, dy);
+        check(dx == 0 && dy == 500, "browser_scroll down is a positive vertical delta");
+        check(parse_browser_action(BrowserActionKind::Scroll, R"({"direction":"UP","amount":10})", a, err) &&
+                  a.direction == "up" && a.amount == 50,
+              "browser_scroll clamps a small amount to 50");
+        browser_scroll_deltas(a, dx, dy);
+        check(dx == 0 && dy == -50, "browser_scroll up is a negative vertical delta");
+        check(parse_browser_action(BrowserActionKind::Scroll, R"({"direction":"left","amount":99999})", a, err) &&
+                  a.amount == 4000,
+              "browser_scroll clamps a large amount to 4000");
+        browser_scroll_deltas(a, dx, dy);
+        check(dx == -4000 && dy == 0, "browser_scroll left is a negative horizontal delta");
+        check(parse_browser_action(BrowserActionKind::Scroll, R"({"direction":"right"})", a, err), "browser_scroll right");
+        browser_scroll_deltas(a, dx, dy);
+        check(dx == 500 && dy == 0, "browser_scroll right is a positive horizontal delta");
+        check(parse_browser_action(BrowserActionKind::Scroll, R"({"direction":"up","delta_x":30,"delta_y":-70})", a, err) &&
+                  a.has_delta,
+              "browser_scroll accepts explicit deltas");
+        browser_scroll_deltas(a, dx, dy);
+        check(dx == 30 && dy == -70, "explicit deltas override direction and amount");
+        check(parse_browser_action(BrowserActionKind::Scroll, R"({"delta_y":20000})", a, err) && a.delta_y == 10000 &&
+                  a.delta_x == 0,
+              "explicit deltas are clamped");
+        check(!parse_browser_action(BrowserActionKind::Scroll, R"({"direction":"sideways"})", a, err),
+              "browser_scroll rejects an unknown direction");
+        check(!parse_browser_action(BrowserActionKind::Scroll, R"({"amount":"lots"})", a, err),
+              "browser_scroll rejects a non-numeric amount");
+        check(!parse_browser_action(BrowserActionKind::Scroll, "[]", a, err), "arguments must be an object");
+    }
+
     if (failures) {
         std::printf("\n%d check(s) FAILED\n", failures);
         return 1;

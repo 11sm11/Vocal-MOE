@@ -552,6 +552,226 @@ std::vector<RemoteChallengeInput> remote_input_sequence(const RemoteChallengeInp
     return sequence;
 }
 
+
+namespace {
+
+bool action_number(const nlohmann::json & v, double & out) {
+    if (v.is_number()) {
+        out = v.get<double>();
+        return std::isfinite(out);
+    }
+    if (v.is_string()) {
+        const std::string s = v.get<std::string>();
+        try {
+            size_t used = 0;
+            out = std::stod(s, &used);
+            return used == s.size() && std::isfinite(out);
+        } catch (...) {
+            return false;
+        }
+    }
+    return false;
+}
+
+bool action_bool(const nlohmann::json & v, bool & out) {
+    if (v.is_boolean()) {
+        out = v.get<bool>();
+        return true;
+    }
+    if (v.is_string()) {
+        std::string s = v.get<std::string>();
+        for (char & c : s) c = (char) std::tolower((unsigned char) c);
+        if (s == "true" || s == "1") { out = true; return true; }
+        if (s == "false" || s == "0") { out = false; return true; }
+    }
+    return false;
+}
+
+bool action_present(const nlohmann::json & args, const char * key) {
+    return args.contains(key) && !args[key].is_null();
+}
+
+std::string action_lower(std::string s) {
+    for (char & c : s) c = (char) std::tolower((unsigned char) c);
+    return s;
+}
+
+} // namespace
+
+bool parse_browser_action(BrowserActionKind kind, const std::string & args_json, BrowserAction & out,
+                          std::string & error) {
+    out = BrowserAction{};
+    out.kind = kind;
+    error.clear();
+    nlohmann::json args = args_json.empty() ? nlohmann::json::object() : nlohmann::json::parse(args_json, nullptr, false);
+    if (args.is_discarded() || !args.is_object()) {
+        error = "The tool arguments must be a JSON object.";
+        return false;
+    }
+    const bool click = kind == BrowserActionKind::Click;
+    const bool type = kind == BrowserActionKind::Type;
+    const bool scroll = kind == BrowserActionKind::Scroll;
+
+    if (click || type) {
+        if (action_present(args, "selector")) {
+            if (!args["selector"].is_string()) {
+                error = "selector must be a string (a CSS selector).";
+                return false;
+            }
+            out.selector = args["selector"].get<std::string>();
+            const size_t b = out.selector.find_first_not_of(" \t\r\n");
+            out.selector = b == std::string::npos ? std::string() : out.selector.substr(b, out.selector.find_last_not_of(" \t\r\n") - b + 1);
+            if (out.selector.size() > 1000) {
+                error = "selector is too long (at most 1000 characters).";
+                return false;
+            }
+        }
+    }
+    if (click && action_present(args, "text")) {
+        if (!args["text"].is_string()) {
+            error = "text must be a string (visible text of the element to click).";
+            return false;
+        }
+        out.text = args["text"].get<std::string>();
+        const size_t b = out.text.find_first_not_of(" \t\r\n");
+        out.text = b == std::string::npos ? std::string() : out.text.substr(b, out.text.find_last_not_of(" \t\r\n") - b + 1);
+        if (out.text.size() > 500) {
+            error = "text is too long (at most 500 characters).";
+            return false;
+        }
+    }
+    if (type && action_present(args, "text")) {
+        if (!args["text"].is_string()) {
+            error = "text must be a string.";
+            return false;
+        }
+        out.text = args["text"].get<std::string>();
+        out.has_text = true;
+        if (out.text.size() > 20000) {
+            error = "text is too long (at most 20000 characters).";
+            return false;
+        }
+    }
+
+    const bool has_x = action_present(args, "x"), has_y = action_present(args, "y");
+    if (has_x != has_y) {
+        error = "Give both x and y (CSS pixel coordinates inside the viewport), or neither.";
+        return false;
+    }
+    if (has_x) {
+        if (!action_number(args["x"], out.x) || !action_number(args["y"], out.y) || out.x < 0.0 || out.y < 0.0 ||
+            out.x > 16384.0 || out.y > 16384.0) {
+            error = "x and y must be numbers between 0 and 16384 (CSS pixels).";
+            return false;
+        }
+        out.has_point = true;
+    }
+
+    if (click) {
+        if (action_present(args, "button")) {
+            if (!args["button"].is_string()) {
+                error = "button must be \"left\", \"right\" or \"middle\".";
+                return false;
+            }
+            out.button = action_lower(args["button"].get<std::string>());
+            if (out.button != "left" && out.button != "right" && out.button != "middle") {
+                error = "button must be \"left\", \"right\" or \"middle\".";
+                return false;
+            }
+        }
+        if (action_present(args, "double_click") && !action_bool(args["double_click"], out.double_click)) {
+            error = "double_click must be true or false.";
+            return false;
+        }
+        if (out.selector.empty() && out.text.empty() && !out.has_point) {
+            error = "browser_click needs a target: selector, text, or x and y.";
+            return false;
+        }
+    }
+
+    if (type) {
+        for (const char * flag : {"clear", "press_enter"}) {
+            if (!action_present(args, flag)) continue;
+            bool v = false;
+            if (!action_bool(args[flag], v)) {
+                error = std::string(flag) + " must be true or false.";
+                return false;
+            }
+            (std::string(flag) == "clear" ? out.clear : out.press_enter) = v;
+        }
+        if (action_present(args, "key")) {
+            if (!args["key"].is_string()) {
+                error = "key must be a string.";
+                return false;
+            }
+            static const char * const keys[] = {"Enter", "Tab", "Escape", "Backspace", "ArrowDown",
+                                                "ArrowUp", "ArrowLeft", "ArrowRight", "Space"};
+            const std::string want = action_lower(args["key"].get<std::string>());
+            for (const char * k : keys)
+                if (action_lower(k) == want) out.key = k;
+            if (want == "esc") out.key = "Escape";
+            if (want == "return") out.key = "Enter";
+            if (want == "spacebar" || want == " ") out.key = "Space";
+            if (out.key.empty()) {
+                error = "key must be one of Enter, Tab, Escape, Backspace, ArrowDown, ArrowUp, ArrowLeft, ArrowRight, Space.";
+                return false;
+            }
+        }
+        if (!out.has_text && out.key.empty()) {
+            error = "browser_type needs text to type or a key to press.";
+            return false;
+        }
+    }
+
+    if (scroll) {
+        if (action_present(args, "direction")) {
+            if (!args["direction"].is_string()) {
+                error = "direction must be \"down\", \"up\", \"left\" or \"right\".";
+                return false;
+            }
+            out.direction = action_lower(args["direction"].get<std::string>());
+            if (out.direction != "down" && out.direction != "up" && out.direction != "left" && out.direction != "right") {
+                error = "direction must be \"down\", \"up\", \"left\" or \"right\".";
+                return false;
+            }
+        }
+        if (action_present(args, "amount")) {
+            double amount = 0;
+            if (!action_number(args["amount"], amount)) {
+                error = "amount must be a number of pixels.";
+                return false;
+            }
+            out.amount = (int) std::lround(std::max(50.0, std::min(4000.0, std::fabs(amount))));
+        }
+        const bool dx = action_present(args, "delta_x"), dy = action_present(args, "delta_y");
+        if (dx || dy) {
+            if ((dx && !action_number(args["delta_x"], out.delta_x)) ||
+                (dy && !action_number(args["delta_y"], out.delta_y))) {
+                error = "delta_x and delta_y must be numbers of pixels.";
+                return false;
+            }
+            out.delta_x = std::max(-10000.0, std::min(10000.0, out.delta_x));
+            out.delta_y = std::max(-10000.0, std::min(10000.0, out.delta_y));
+            out.has_delta = true;
+        }
+    }
+    return true;
+}
+
+void browser_scroll_deltas(const BrowserAction & action, double & delta_x, double & delta_y) {
+    if (action.has_delta) {
+        delta_x = action.delta_x;
+        delta_y = action.delta_y;
+        return;
+    }
+    delta_x = 0.0;
+    delta_y = 0.0;
+    if (action.direction == "up") delta_y = -action.amount;
+    else if (action.direction == "left") delta_x = -action.amount;
+    else if (action.direction == "right") delta_x = action.amount;
+    else delta_y = action.amount;
+}
+
 #if defined(_WIN32) && !defined(BMOE_WEBVIEW_FETCH_PORTABLE)
 
 namespace {
@@ -691,7 +911,7 @@ struct WebViewFetcher::Impl {
     std::condition_variable cv;
     std::thread worker;
     HWND wake = nullptr;
-    enum class JobKind { None, Fetch, OpenLive, ReadLive };
+    enum class JobKind { None, Fetch, OpenLive, ReadLive, Action };
     bool started = false, pending = false, done = false, quitting = false;
     std::atomic<bool> cancelled{false};
     JobKind request_kind = JobKind::None;
@@ -700,6 +920,8 @@ struct WebViewFetcher::Impl {
     bool request_want_png = false;
     BrowserPage result;
     std::string result_png;
+    BrowserAction request_action;
+    BrowserActionResult result_action;
 
     // Remote challenge state shared between HTTP worker threads and the STA thread.
     mutable std::mutex remote_m;
@@ -1621,6 +1843,7 @@ struct WebViewFetcher::Impl {
             return out;
         }
         update_remote_metadata(snap.url, snap.title);
+        current_viewport(out.viewport_width, out.viewport_height);
         if (want_png) {
             out_png = capture_png_sync(Clock::now() + 2s);
         }
@@ -1629,6 +1852,307 @@ struct WebViewFetcher::Impl {
         out.title = snap.title;
         out.html = std::move(snap.html);
         out.text = std::move(snap.text);
+        return out;
+    }
+
+
+    // Runs a script in the live page and returns its JSON result (null on failure).
+    nlohmann::json eval_json(const std::string & script, Clock::time_point deadline) {
+        if (!view || crashed) return nullptr;
+        struct State {
+            bool done = false;
+            std::string json;
+        };
+        auto st = std::make_shared<State>();
+        Com<ICoreWebView2ExecuteScriptCompletedHandler> cb;
+        callback(cb, [st](HRESULT hr, LPCWSTR json) -> HRESULT {
+            st->done = true;
+            if (SUCCEEDED(hr) && json) st->json = narrow(json);
+            return S_OK;
+        });
+        const std::wstring wide_script = wide(script);
+        if (FAILED(view->ExecuteScript(wide_script.c_str(), cb.get()))) return nullptr;
+        while (!st->done && !cancelled && !crashed && Clock::now() < deadline) pump(20ms);
+        if (!st->done || st->json.empty()) return nullptr;
+        return nlohmann::json::parse(st->json, nullptr, false);
+    }
+
+    void send_input(const RemoteChallengeInput & in) {
+        std::string method, params, err;
+        if (!build_cdp_input_command(in, method, params, err)) return;
+        cdp_call(method, params);
+        pump(25ms);
+    }
+
+    void send_click(double x, double y, const std::string & button, bool double_click) {
+        prepare_remote_input();
+        RemoteChallengeInput press;
+        press.type = "mousePressed";
+        press.x = x;
+        press.y = y;
+        press.button = button;
+        press.click_count = 1;
+        for (const RemoteChallengeInput & ev : remote_input_sequence(press, nullptr)) send_input(ev);
+        RemoteChallengeInput release = press;
+        release.type = "mouseReleased";
+        send_input(release);
+        if (double_click) {
+            press.click_count = 2;
+            release.click_count = 2;
+            send_input(press);
+            send_input(release);
+        }
+        remote_previous_input = release;
+        remote_has_previous_input = true;
+    }
+
+    void send_key(const std::string & key) {
+        prepare_remote_input();
+        RemoteChallengeInput down;
+        down.type = "keyDown";
+        down.key = key == "Space" ? " " : key;
+        if (key == "Enter") { down.code = "Enter"; down.windows_virtual_key_code = 13; }
+        else if (key == "Tab") { down.code = "Tab"; down.windows_virtual_key_code = 9; }
+        else if (key == "Escape") { down.code = "Escape"; down.windows_virtual_key_code = 27; }
+        else if (key == "Backspace") { down.code = "Backspace"; down.windows_virtual_key_code = 8; }
+        else if (key == "ArrowDown") { down.code = "ArrowDown"; down.windows_virtual_key_code = 40; }
+        else if (key == "ArrowUp") { down.code = "ArrowUp"; down.windows_virtual_key_code = 38; }
+        else if (key == "ArrowLeft") { down.code = "ArrowLeft"; down.windows_virtual_key_code = 37; }
+        else if (key == "ArrowRight") { down.code = "ArrowRight"; down.windows_virtual_key_code = 39; }
+        else if (key == "Space") { down.code = "Space"; down.windows_virtual_key_code = 32; }
+        send_input(down);
+        RemoteChallengeInput up = down;
+        up.type = "keyUp";
+        send_input(up);
+    }
+
+    void send_select_all() {
+        prepare_remote_input();
+        for (const char * type : {"keyDown", "keyUp"}) {
+            const nlohmann::json p = {{"type", type}, {"key", "a"}, {"code", "KeyA"}, {"modifiers", 2},
+                                      {"windowsVirtualKeyCode", 65}, {"nativeVirtualKeyCode", 65}};
+            cdp_call("Input.dispatchKeyEvent", p.dump());
+            pump(25ms);
+        }
+    }
+
+    void send_text(const std::string & text) {
+        prepare_remote_input();
+        // Input.insertText takes at most 4096 bytes per event; split on UTF-8 boundaries.
+        size_t at = 0;
+        while (at < text.size()) {
+            size_t end = std::min(text.size(), at + 4000);
+            while (end < text.size() && end > at && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) --end;
+            RemoteChallengeInput in;
+            in.type = "insertText";
+            in.text = text.substr(at, end - at);
+            send_input(in);
+            at = end;
+        }
+    }
+
+    // Finds a visible element by selector or visible text, scrolls it into view and returns its center.
+    nlohmann::json locate_element(const std::string & selector, const std::string & text) {
+        const std::string script =
+            "(() => {\n"
+            "  const selector = " + nlohmann::json(selector).dump() + ";\n"
+            "  const needle = " + nlohmann::json(text).dump() + ";\n"
+            R"JS(  const visible = (el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return false;
+    const s = getComputedStyle(el);
+    return s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) !== 0;
+  };
+  const labelOf = (el) => ((el.innerText || el.value || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' +
+    (el.getAttribute('placeholder') || '') + ' ' + (el.getAttribute('title') || '') + ' ' +
+    (el.getAttribute('alt') || '')).replace(/\s+/g, ' ').trim();
+  let el = null;
+  if (selector) {
+    let list;
+    try { list = document.querySelectorAll(selector); } catch (e) { return {ok: false, error: 'Invalid CSS selector: ' + selector}; }
+    for (const n of list) { if (visible(n)) { el = n; break; } }
+    if (!el && list.length) return {ok: false, error: 'The element matching selector ' + selector + ' is not visible.'};
+    if (!el) return {ok: false, error: 'No element matches selector ' + selector + '.'};
+  } else {
+    const want = needle.toLowerCase();
+    const nodes = document.querySelectorAll('a, button, input, textarea, select, summary, label, [role="button"], ' +
+      '[role="link"], [role="checkbox"], [role="tab"], [role="menuitem"], [role="option"], [onclick], [tabindex]');
+    let best = -1;
+    for (const n of nodes) {
+      if (!visible(n)) continue;
+      const low = labelOf(n).toLowerCase();
+      if (!low || !low.includes(want)) continue;
+      const score = low === want ? 3 : (low.startsWith(want) ? 2 : 1);
+      if (score > best) { best = score; el = n; }
+      if (score === 3) break;
+    }
+    if (!el) return {ok: false, error: 'No visible clickable element contains the text "' + needle + '". Try browser_read or a screenshot to find it, or click by x and y.'};
+  }
+  try { el.scrollIntoView({block: 'center', inline: 'center'}); } catch (e) { el.scrollIntoView(); }
+  const r = el.getBoundingClientRect();
+  const label = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.value ||
+                 el.getAttribute('title') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  return {ok: true, x: r.left + r.width / 2, y: r.top + r.height / 2, tag: (el.tagName || '').toLowerCase(), label: label};
+})())JS";
+        return eval_json(script, Clock::now() + 4s);
+    }
+
+    // Waits for the page to settle; if the action started a navigation, waits for it to finish.
+    void settle_after_action(UINT64 before_nav, int min_ms, int nav_ms) {
+        const auto min_end = Clock::now() + std::chrono::milliseconds(min_ms);
+        while (Clock::now() < min_end && !cancelled && !crashed && !closed_by_user && !blocked) {
+            process_remote_requests();
+            pump(30ms);
+        }
+        if (nav_id != before_nav || !completed) {
+            const auto end = Clock::now() + std::chrono::milliseconds(nav_ms);
+            while (!completed && !blocked && !crashed && !cancelled && !closed_by_user && Clock::now() < end) {
+                process_remote_requests();
+                pump(40ms);
+            }
+            const auto extra = Clock::now() + 300ms;
+            while (Clock::now() < extra && !cancelled && !crashed && !closed_by_user && !blocked) {
+                process_remote_requests();
+                pump(30ms);
+            }
+        }
+    }
+
+    static std::string point_text(double x, double y) {
+        char buf[64];
+        std::snprintf(buf, sizeof buf, "(%.0f, %.0f)", x, y);
+        return buf;
+    }
+
+    static std::string element_text(const nlohmann::json & found) {
+        const std::string tag = found.is_object() ? found.value("tag", "") : std::string();
+        const std::string label = found.is_object() ? found.value("label", "") : std::string();
+        std::string out = tag.empty() ? "element" : tag;
+        if (!label.empty()) out += " \"" + label + "\"";
+        return out;
+    }
+
+    BrowserActionResult run_action(const BrowserAction & a) {
+        BrowserActionResult out;
+        if (!live_browse || !view || crashed) {
+            out.error = "No live browser session is open. Call browser_open(url) first.";
+            return out;
+        }
+        if (closed_by_user) {
+            out.error = "The live browser was closed. Call browser_open(url) first.";
+            return out;
+        }
+        int vw = 1280, vh = 720;
+        current_viewport(vw, vh);
+        const UINT64 before_nav = nav_id;
+        double x = a.x, y = a.y;
+        nlohmann::json found;
+        const bool wants_element = !a.has_point && (!a.selector.empty() ||
+                                                    (a.kind == BrowserActionKind::Click && !a.text.empty()));
+        if (wants_element) {
+            found = locate_element(a.selector, a.kind == BrowserActionKind::Click ? a.text : std::string());
+            if (found.is_discarded() || !found.is_object()) {
+                out.error = "Could not look up the target element (the page may still be loading).";
+                return out;
+            }
+            if (!found.value("ok", false)) {
+                out.error = found.value("error", "The target element was not found.");
+                return out;
+            }
+            x = found.value("x", 0.0);
+            y = found.value("y", 0.0);
+            pump(80ms); // let the scroll into view finish
+            current_viewport(vw, vh);
+        }
+        const bool clicks = a.kind == BrowserActionKind::Click ||
+                            (a.kind == BrowserActionKind::Type && (a.has_point || !a.selector.empty()));
+        if (clicks || (a.kind == BrowserActionKind::Scroll && a.has_point)) {
+            if (!std::isfinite(x) || !std::isfinite(y) || x < 0.0 || y < 0.0 || x > vw || y > vh) {
+                out.error = "The target point " + point_text(x, y) + " is outside the viewport (" +
+                            std::to_string(vw) + " x " + std::to_string(vh) + " CSS px).";
+                return out;
+            }
+        }
+
+        if (a.kind == BrowserActionKind::Click) {
+            send_click(x, y, a.button, a.double_click);
+            out.summary = std::string(a.double_click ? "Double-clicked " : "Clicked ") +
+                          (a.button == "left" ? std::string() : a.button + " button on ") +
+                          (wants_element ? element_text(found) : std::string("the page")) + " at " + point_text(x, y) + ".";
+            settle_after_action(before_nav, 500, 2500);
+        } else if (a.kind == BrowserActionKind::Type) {
+            std::string what;
+            if (clicks) {
+                send_click(x, y, "left", false);
+                what = "Focused " + (wants_element ? element_text(found) : std::string("the page")) + " at " +
+                       point_text(x, y) + ". ";
+                pump(100ms);
+            }
+            if (a.clear) {
+                send_select_all();
+                send_key("Backspace");
+                what += "Cleared the field. ";
+            }
+            if (a.has_text && !a.text.empty()) {
+                send_text(a.text);
+                what += "Typed " + nlohmann::json(a.text).dump() + ". ";
+            }
+            bool navigates = false;
+            if (a.press_enter) {
+                send_key("Enter");
+                what += "Pressed Enter. ";
+                navigates = true;
+            }
+            if (!a.key.empty() && !(a.press_enter && a.key == "Enter")) {
+                send_key(a.key);
+                what += "Pressed " + a.key + ". ";
+                if (a.key == "Enter") navigates = true;
+            }
+            out.summary = what.empty() ? "No input was sent." : what.substr(0, what.size() - 1);
+            settle_after_action(before_nav, navigates ? 500 : 350, navigates ? 2500 : 0);
+        } else {
+            double dx = 0, dy = 0;
+            browser_scroll_deltas(a, dx, dy);
+            const double sx = a.has_point ? a.x : vw / 2.0;
+            const double sy = a.has_point ? a.y : vh / 2.0;
+            RemoteChallengeInput wheel;
+            wheel.type = "mouseWheel";
+            wheel.x = sx;
+            wheel.y = sy;
+            wheel.delta_x = dx;
+            wheel.delta_y = dy;
+            send_input(wheel);
+            char buf[160];
+            if (a.has_delta) {
+                std::snprintf(buf, sizeof buf, "Scrolled by (%.0f, %.0f) px at %s.", dx, dy, point_text(sx, sy).c_str());
+            } else {
+                std::snprintf(buf, sizeof buf, "Scrolled %s by %d px at %s.", a.direction.c_str(), a.amount,
+                              point_text(sx, sy).c_str());
+            }
+            out.summary = buf;
+            settle_after_action(before_nav, 300, 2000);
+        }
+
+        if (blocked) {
+            out.error = blocked_error();
+            return out;
+        }
+        if (closed_by_user || !live_browse) {
+            out.error = "The live browser was closed.";
+            return out;
+        }
+        Snapshot snap = snapshot(Clock::now() + 4s);
+        if (snap.valid && !allowed(snap.url)) {
+            block(snap.url);
+            out.error = blocked_error();
+            return out;
+        }
+        out.url = snap.valid && !snap.url.empty() ? snap.url : com_string(view.get(), &ICoreWebView2::get_Source);
+        out.title = snap.valid ? snap.title : std::string();
+        update_remote_metadata(out.url, out.title);
+        current_viewport(out.viewport_width, out.viewport_height);
+        out.screenshot_png = capture_png_sync(Clock::now() + 2s);
+        out.ok = true;
         return out;
     }
 
@@ -1866,6 +2390,7 @@ struct WebViewFetcher::Impl {
                 if (kind != JobKind::None) {
                     BrowserPage p;
                     std::string png;
+                    BrowserActionResult action_result;
                     try {
                         if (kind == JobKind::Fetch) {
                             p = run(url, initial);
@@ -1874,10 +2399,14 @@ struct WebViewFetcher::Impl {
                             next_live_meta = Clock::now() + 1s;
                         } else if (kind == JobKind::ReadLive) {
                             p = run_read_live(want_png, png);
+                        } else if (kind == JobKind::Action) {
+                            action_result = run_action(request_action);
                         }
                     } catch (const std::exception & e) {
                         p = BrowserPage{};
                         p.error = std::string("WebView2: ") + e.what();
+                        action_result = BrowserActionResult{};
+                        action_result.error = p.error;
                         close_browser();
                         active = false;
                         live_browse = false;
@@ -1885,6 +2414,8 @@ struct WebViewFetcher::Impl {
                     } catch (...) {
                         p = BrowserPage{};
                         p.error = "WebView2 failed.";
+                        action_result = BrowserActionResult{};
+                        action_result.error = p.error;
                         close_browser();
                         active = false;
                         live_browse = false;
@@ -1894,6 +2425,7 @@ struct WebViewFetcher::Impl {
                         std::lock_guard<std::mutex> lk(m);
                         result = std::move(p);
                         result_png = std::move(png);
+                        result_action = std::move(action_result);
                         done = true;
                     }
                     cv.notify_all();
@@ -2061,6 +2593,31 @@ BrowserPage WebViewFetcher::read_live(std::string * out_screenshot_png) {
     return std::move(d.result);
 }
 
+BrowserActionResult WebViewFetcher::act_live(const BrowserAction & action) {
+    Impl & d = *impl_;
+    BrowserActionResult fail;
+    std::unique_lock<std::timed_mutex> serial(d.fetch_m, std::defer_lock);
+    if (!serial.try_lock_for(5s)) {
+        fail.error = "The WebView2 browser is busy right now.";
+        return fail;
+    }
+    std::unique_lock<std::mutex> lk(d.m);
+    if (!d.wake) {
+        fail.error = "No live browser session is open. Call browser_open(url) first.";
+        return fail;
+    }
+    d.request_kind = Impl::JobKind::Action;
+    d.request_url.clear();
+    d.request_status = 0;
+    d.request_want_png = false;
+    d.request_action = action;
+    d.done = false;
+    d.pending = true;
+    d.notify();
+    d.cv.wait(lk, [&] { return d.done; });
+    return std::move(d.result_action);
+}
+
 void WebViewFetcher::resume() { impl_->cancelled = false; }
 
 void WebViewFetcher::cancel() {
@@ -2182,6 +2739,11 @@ BrowserPage WebViewFetcher::read_live(std::string *) {
     BrowserPage p;
     p.error = "WebView2 is not available on this platform.";
     return p;
+}
+BrowserActionResult WebViewFetcher::act_live(const BrowserAction &) {
+    BrowserActionResult r;
+    r.error = "WebView2 is not available on this platform.";
+    return r;
 }
 void WebViewFetcher::resume() {}
 void WebViewFetcher::cancel() {}

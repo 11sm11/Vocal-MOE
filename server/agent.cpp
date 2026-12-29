@@ -779,6 +779,16 @@ ChatRequest Agent::build_request(const json & conv, const std::string & system, 
                 if (is_browser_read && tool_item.value("state", "") == "done")
                     show_generated("Screenshot of the current interactive browser page from browser_read:",
                                    generated_names_in(tool_item.value("result", "")));
+                // browser_click, browser_type and browser_scroll end with a screenshot of the page
+                // after the action, named the same way.
+                for (const std::string act : {"browser_click", "browser_type", "browser_scroll"}) {
+                    const bool is_action = tool_name == act || (tool_name.size() > act.size() + 1 &&
+                        tool_name.compare(tool_name.size() - act.size(), act.size(), act) == 0 &&
+                        tool_name[tool_name.size() - act.size() - 1] == '_');
+                    if (is_action && tool_item.value("state", "") == "done")
+                        show_generated("Screenshot of the interactive browser page after " + act + ":",
+                                       generated_names_in(tool_item.value("result", "")));
+                }
                 show_imagined_after(tool_item.value("id", ""));
             }
             // An image kept after this answer follows its calls' results, so the calls stay

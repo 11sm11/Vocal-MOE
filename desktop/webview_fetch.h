@@ -28,6 +28,8 @@ struct BrowserPage {
     bool ok = false;
     bool final_error = false; // do not replace this result with the original HTTP response
     std::string url, title, html, text, error;
+    int viewport_width = 0;  // CSS pixels, when the live browser reports its viewport
+    int viewport_height = 0;
 };
 
 // Live state of an interactive WebView2 challenge/login pause, exposed to remote clients.
@@ -80,6 +82,42 @@ std::vector<RemoteChallengeInput> remote_input_sequence(const RemoteChallengeInp
                                                        const RemoteChallengeInput * previous);
 std::string base64_decode(const std::string & in);
 
+enum class BrowserActionKind { Click, Type, Scroll };
+
+// One browser_click, browser_type or browser_scroll request, checked by parse_browser_action.
+struct BrowserAction {
+    BrowserActionKind kind = BrowserActionKind::Click;
+    std::string selector;       // CSS selector to target (click, type)
+    std::string text;           // click: visible text to find; type: text to type
+    bool has_text = false;      // type: "text" was given
+    bool has_point = false;     // x and y were given
+    double x = 0.0, y = 0.0;    // CSS viewport coordinates
+    std::string button = "left";
+    bool double_click = false;
+    bool clear = false;         // type: select all and delete before typing
+    bool press_enter = false;   // type: press Enter after typing
+    std::string key;            // type: special key to press after typing
+    std::string direction = "down";
+    int amount = 500;
+    bool has_delta = false;     // scroll: delta_x and/or delta_y were given
+    double delta_x = 0.0, delta_y = 0.0;
+};
+
+struct BrowserActionResult {
+    bool ok = false;
+    std::string error;
+    std::string summary; // what was done, e.g. which element was clicked
+    std::string url, title;
+    int viewport_width = 0, viewport_height = 0;
+    std::string screenshot_png;
+};
+
+// Checks a browser_click/browser_type/browser_scroll argument object (JSON text).
+bool parse_browser_action(BrowserActionKind kind, const std::string & args_json, BrowserAction & out,
+                          std::string & error);
+// Scroll deltas in CSS pixels for a checked scroll action (positive y scrolls down).
+void browser_scroll_deltas(const BrowserAction & action, double & delta_x, double & delta_y);
+
 // A persistent browser with its own profile, separate from the app's UI.
 class WebViewFetcher {
 public:
@@ -92,6 +130,8 @@ public:
     // Persistent interactive co-browse session (stays open across turns until closed).
     BrowserPage open_live(const std::string & url);
     BrowserPage read_live(std::string * out_screenshot_png = nullptr);
+    // Click, type or scroll in the live browser, then report the page and a viewport screenshot.
+    BrowserActionResult act_live(const BrowserAction & action);
     void resume();   // allow fetches when the tool server starts
     void cancel();   // interrupt a fetch, including one waiting for the person
     void shutdown(); // close the browser and join its thread

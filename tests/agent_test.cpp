@@ -1808,7 +1808,13 @@ static McpHub::StartFn fake_mcp_start(FakeMcp & state) {
                             {"inputSchema", {{"type", "object"}, {"properties", {{"text", {{"type", "string"}}}}}}}}}},
                          {"nextCursor", "p2"}});
             } else if (method == "tools/list") {
-                a.reply(m, {{"tools", {{{"name", "boom"}}, {{"name", "slow"}}, {{"name", "generate_image"}}}}});
+                a.reply(m, {{"tools",
+                         {{{"name", "boom"}},
+                          {{"name", "slow"}},
+                          {{"name", "generate_image"}},
+                          {{"name", "browser_click"}},
+                          {{"name", "browser_type"}},
+                          {{"name", "browser_scroll"}}}}});
             } else if (method == "tools/call") {
                 const std::string tool = p.value("name", "");
                 if (tool == "generate_image")
@@ -1816,6 +1822,11 @@ static McpHub::StartFn fake_mcp_start(FakeMcp & state) {
                                  {{{"type", "text"},
                                     {"text", "Generated the image in 3 s and saved it as img-1.png. It is shown to the "
                                              "person in the chat. [[vocalmoe-image:img-1.png]]"}}}}});
+                else if (tool == "browser_click" || tool == "browser_type" || tool == "browser_scroll")
+                    a.reply(m, {{"content",
+                                 {{{"type", "text"},
+                                   {"text", "Acted on the page.\nURL: https://example.com/\nViewport: 1280 x 720 CSS px\n"
+                                            "[[vocalmoe-image:browser-1.png]]"}}}}});
                 else if (tool == "echo")
                     a.reply(m, {{"content",
                                  {{{"type", "text"}, {"text", p["arguments"].value("text", "")}},
@@ -1869,7 +1880,7 @@ static void mcp_tests() {
     McpHub hub(mcp_servers({"srv", "broken"}, 300), fake_mcp_start(state));
     check(state.starts == 0, "mcp: nothing starts before its tools are wanted");
     const std::vector<McpTool> tools = hub.tools();
-    check(tools.size() == 4 && tools[0].exposed_name() == "srv_echo" && tools[2].exposed_name() == "srv_slow" &&
+    check(tools.size() == 7 && tools[0].exposed_name() == "srv_echo" && tools[2].exposed_name() == "srv_slow" &&
               tools[0].input_schema.value("type", "") == "object",
           "mcp: the tools of every page, named <server>_<tool>");
     {
@@ -1905,7 +1916,7 @@ static void mcp_tests() {
     // Reload replaces the configured servers cleanly and starts the new set on demand.
     hub.reload(mcp_servers({"srv2"}, 300));
     const std::vector<McpTool> after_reload = hub.tools();
-    check(after_reload.size() == 4 && after_reload[0].exposed_name() == "srv2_echo" &&
+    check(after_reload.size() == 7 && after_reload[0].exposed_name() == "srv2_echo" &&
               !hub.call("srv", "echo", json::object(), text),
           "mcp: reload swaps servers and drops removed ones");
     hub.shutdown();
@@ -2458,6 +2469,58 @@ static void generated_image_feedback_tests() {
     }
 }
 
+
+// Screenshots after browser_click, browser_type and browser_scroll reach a model that reads images,
+// the same way browser_read's screenshot does; without a projector the tool result stays text only.
+static void browser_action_feedback_tests() {
+    FakeMcp state;
+    auto hub = std::make_unique<McpHub>(mcp_servers({"srv"}), fake_mcp_start(state));
+    McpHub * h = hub.get();
+    bool vision = false;
+    auto rig = std::make_unique<Rig>(true, true, [h, &vision](AgentDeps & d) {
+        d.mcp = h;
+        d.vision = [&vision] { return vision; };
+    });
+    const fs::path dir = rig->data.path / "generated_images";
+    fs::create_directories(dir);
+    fs::remove(dir / "chats.json");
+    const std::string png = std::string("\x89PNG\r\n\x1a\n", 8) + "browser-bytes";
+    spit(dir / "browser-1.png", png);
+    const auto shown = [&](const GenerateRequest & r) {
+        std::vector<const ChatMessage *> out;
+        for (const ChatMessage & m : r.messages)
+            if (!m.images.empty()) out.push_back(&m);
+        return out;
+    };
+    for (const std::string tool : {"srv_browser_click", "srv_browser_type", "srv_browser_scroll"}) {
+        for (const bool sees : {true, false}) {
+            vision = sees;
+            const std::string c = rig->conversation("full");
+            rig->say({{"", {call(tool, json::object())}}, {"Done.", {}}});
+            json item;
+            rig->agent->send(c, "use the browser", json::array(), false, false, item);
+            check(rig->wait_done(c), tool + ": the run ends");
+            const GenerateRequest r = rig->last_request();
+            const auto images = shown(r);
+            if (sees) {
+                bool placed = false;
+                for (size_t i = 1; i < r.messages.size(); ++i)
+                    if (r.messages[i].role == "user" && !r.messages[i].images.empty() &&
+                        r.messages[i].images[0].bytes == png && r.messages[i - 1].role == "tool" &&
+                        r.messages[i - 1].content.find("[[vocalmoe-image:browser-1.png]]") != std::string::npos)
+                        placed = true;
+                check(images.size() == 1 && placed, tool + ": with a projector, the screenshot follows the tool result");
+            } else {
+                bool tool_seen = false;
+                for (const ChatMessage & m : r.messages)
+                    tool_seen = tool_seen ||
+                                (m.role == "tool" && m.content.find("[[vocalmoe-image:browser-1.png]]") != std::string::npos);
+                check(images.empty() && tool_seen, tool + ": without a projector, the text-only tool result stays");
+            }
+        }
+    }
+}
+
 int main() {
     confinement_tests();
     classifier_tests();
@@ -2485,6 +2548,7 @@ int main() {
     prompt_tests();
     mcp_agent_tests();
     generated_image_feedback_tests();
+    browser_action_feedback_tests();
     if (failures) {
         std::printf("\n%d check(s) FAILED\n", failures);
         return 1;

@@ -294,12 +294,11 @@ int main() {
         resize.width = 1600;
         resize.height = 800;
         check(build_cdp_input_command(resize, method, params, err) &&
-                  method == "Emulation.setDeviceMetricsOverride" &&
+                  method == "Native.resize" &&
                   params.find("\"width\":1600") != std::string::npos &&
                   params.find("\"height\":800") != std::string::npos &&
-                  params.find("\"deviceScaleFactor\":1") != std::string::npos &&
-                  params.find("\"mobile\":false") != std::string::npos,
-              "resize builds CDP viewport override");
+                  params.find("deviceScaleFactor") == std::string::npos,
+              "resize builds native viewport request without device emulation");
         for (const double width : {0.0, -1.0, 199.0, 4097.0, 1280.5, std::numeric_limits<double>::infinity(),
                                    std::numeric_limits<double>::quiet_NaN()}) {
             resize.width = width;
@@ -335,6 +334,88 @@ int main() {
         neg.x = -5;
         neg.y = 10;
         check(!build_cdp_input_command(neg, method, params, err), "negative pointer coordinates are rejected");
+    }
+
+    {
+        struct ScaleCase { int dpi; int width; int height; };
+        for (const ScaleCase sc : {ScaleCase{96, 1280, 720}, ScaleCase{120, 1600, 900},
+                                   ScaleCase{144, 1920, 1080}, ScaleCase{192, 2560, 1440}}) {
+            const double scale = sc.dpi / 96.0;
+            check(remote_css_to_pixels(1280, scale) == sc.width &&
+                      remote_css_to_pixels(720, scale) == sc.height,
+                  "CSS viewport converts to physical pixels at Windows DPI " + std::to_string(sc.dpi));
+            check(remote_pixels_to_css(sc.width, scale) == 1280 &&
+                      remote_pixels_to_css(sc.height, scale) == 720,
+                  "physical pixels convert back to CSS viewport at Windows DPI " + std::to_string(sc.dpi));
+            bool roundtrip = true;
+            for (int css = 100; css <= 1600; ++css) {
+                if (remote_pixels_to_css(remote_css_to_pixels(css, scale), scale) != css) roundtrip = false;
+            }
+            check(roundtrip, "DPI conversion preserves CSS viewport through rounding");
+        }
+        check(remote_css_to_pixels(600, 1.5 * 1.25) == 1125 &&
+                  remote_pixels_to_css(1125, 1.5 * 1.25) == 600,
+              "DPI conversion accounts for browser zoom");
+        check(remote_css_to_pixels(640, 0.0) == 640 && remote_pixels_to_css(640, 0.0) == 640,
+              "invalid DPI scale falls back to 100 percent");
+
+        std::string method, params, err;
+        for (const char * type : {"mouseMoved", "mousePressed", "mouseReleased"}) {
+            RemoteChallengeInput ev;
+            ev.type = type;
+            ev.x = 100;
+            ev.y = 200;
+            ev.button = ev.type == "mouseMoved" ? "none" : "left";
+            check(build_cdp_input_command(ev, method, params, err) && method == "Input.dispatchMouseEvent" &&
+                      params.find("\"pointerType\":\"mouse\"") != std::string::npos,
+                  std::string(type) + " identifies the pointer as a mouse");
+        }
+
+        RemoteChallengeInput click;
+        click.type = "mousePressed";
+        click.x = 0;
+        click.y = 240.5;
+        click.button = "left";
+        auto sequence = remote_input_sequence(click, nullptr);
+        check(sequence.size() == 2 && sequence[0].type == "mouseMoved" &&
+                  sequence[1].type == "mousePressed" &&
+                  sequence[0].x == click.x && sequence[0].y == click.y &&
+                  sequence[1].x == click.x && sequence[1].y == click.y &&
+                  sequence[0].button == "none" && sequence[0].click_count == 0,
+              "click without a preceding hover sends a hover at the click point first");
+        if (sequence.size() == 2) {
+            check(build_cdp_input_command(sequence[0], method, params, err) &&
+                      params.find("\"button\":\"none\"") != std::string::npos &&
+                      params.find("\"buttons\":0") != std::string::npos &&
+                      params.find("\"pointerType\":\"mouse\"") != std::string::npos,
+                  "generated hover has no pressed buttons");
+        }
+
+        RemoteChallengeInput previous;
+        previous.type = "mouseMoved";
+        previous.x = click.x;
+        previous.y = click.y;
+        previous.button = "none";
+        sequence = remote_input_sequence(click, &previous);
+        check(sequence.size() == 1 && sequence[0].type == "mousePressed",
+              "existing hover at the click point is not duplicated");
+
+        previous.x = 10;
+        sequence = remote_input_sequence(click, &previous);
+        check(sequence.size() == 2 && sequence[0].type == "mouseMoved" && sequence[0].x == click.x,
+              "hover at a different point is followed by a new hover before clicking");
+
+        previous.x = click.x;
+        previous.type = "mouseReleased";
+        sequence = remote_input_sequence(click, &previous);
+        check(sequence.size() == 2, "click after a non-hover event sends a hover first");
+
+        sequence = remote_input_sequence(previous, nullptr);
+        check(sequence.size() == 1 && sequence[0].type == "mouseReleased",
+              "mouse release does not add a hover");
+
+        click.x = -1;
+        check(remote_input_sequence(click, nullptr).empty(), "invalid click produces no input events");
     }
 
 #ifndef _WIN32

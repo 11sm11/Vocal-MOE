@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace bmoe::desktop::tools {
 
@@ -72,6 +73,11 @@ struct RemoteChallengeInput {
 bool validate_remote_input(const RemoteChallengeInput & in, std::string & error);
 bool build_cdp_input_command(const RemoteChallengeInput & in, std::string & method, std::string & params_json,
                              std::string & error);
+int remote_css_to_pixels(int css, double scale);
+int remote_pixels_to_css(int pixels, double scale);
+// Ensure a click is preceded by a hover at the same point.
+std::vector<RemoteChallengeInput> remote_input_sequence(const RemoteChallengeInput & in,
+                                                       const RemoteChallengeInput * previous);
 std::string base64_decode(const std::string & in);
 
 // A persistent browser with its own profile, separate from the app's UI.

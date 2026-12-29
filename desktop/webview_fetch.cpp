@@ -470,18 +470,19 @@ bool build_cdp_input_command(const RemoteChallengeInput & in, std::string & meth
     if (!validate_remote_input(in, error)) return false;
     nlohmann::json params = nlohmann::json::object();
     if (in.type == "resize") {
-        method = "Emulation.setDeviceMetricsOverride";
+        // Native resize; never sent to the DevTools protocol.
+        method = "Native.resize";
         params["width"] = static_cast<int>(in.width);
         params["height"] = static_cast<int>(in.height);
-        params["deviceScaleFactor"] = 1;
-        params["mobile"] = false;
     } else if (in.type == "mouseMoved" || in.type == "mousePressed" || in.type == "mouseReleased") {
         method = "Input.dispatchMouseEvent";
         params["type"] = in.type;
         params["x"] = in.x;
         params["y"] = in.y;
         params["button"] = in.button;
+        params["pointerType"] = "mouse";
         params["clickCount"] = in.type == "mouseMoved" ? 0 : in.click_count;
+        if (in.type == "mouseMoved" && in.button == "none") params["buttons"] = 0;
         if (in.type == "mouseMoved" && in.button == "left") {
             params["buttons"] = 1;
         } else if (in.type == "mousePressed" && in.button == "left") {
@@ -513,6 +514,42 @@ bool build_cdp_input_command(const RemoteChallengeInput & in, std::string & meth
     }
     params_json = params.dump();
     return true;
+}
+
+namespace {
+double valid_remote_scale(double scale) {
+    return std::isfinite(scale) && scale > 0.0 ? scale : 1.0;
+}
+} // namespace
+
+int remote_css_to_pixels(int css, double scale) {
+    return static_cast<int>(std::lround(css * valid_remote_scale(scale)));
+}
+
+int remote_pixels_to_css(int pixels, double scale) {
+    return static_cast<int>(std::lround(pixels / valid_remote_scale(scale)));
+}
+
+std::vector<RemoteChallengeInput> remote_input_sequence(const RemoteChallengeInput & in,
+                                                       const RemoteChallengeInput * previous) {
+    std::vector<RemoteChallengeInput> sequence;
+    std::string error;
+    if (!validate_remote_input(in, error)) return sequence;
+    if (in.type == "mousePressed") {
+        const bool hovered = previous && previous->type == "mouseMoved" &&
+                             previous->x == in.x && previous->y == in.y;
+        if (!hovered) {
+            RemoteChallengeInput hover;
+            hover.type = "mouseMoved";
+            hover.x = in.x;
+            hover.y = in.y;
+            hover.button = "none";
+            hover.click_count = 0;
+            sequence.push_back(std::move(hover));
+        }
+    }
+    sequence.push_back(in);
+    return sequence;
 }
 
 #if defined(_WIN32) && !defined(BMOE_WEBVIEW_FETCH_PORTABLE)
@@ -676,6 +713,12 @@ struct WebViewFetcher::Impl {
     // Everything below belongs to the STA thread.
     HWND hwnd = nullptr;
     int remote_viewport_width = 0, remote_viewport_height = 0;
+    int remote_requested_width = 0, remote_requested_height = 0;
+    bool remote_window_saved = false, applying_remote_viewport = false;
+    WINDOWPLACEMENT remote_saved_placement{};
+    RECT remote_saved_window{};
+    bool remote_has_previous_input = false;
+    RemoteChallengeInput remote_previous_input;
     webview::detail::mswebview2::loader loader;
     Com<ICoreWebView2Environment> env;
     Com<ICoreWebView2Controller> controller;
@@ -758,7 +801,18 @@ struct WebViewFetcher::Impl {
                 return 0;
             case WM_SIZE:
                 self->resize();
+                if (wp != SIZE_MINIMIZED && !self->applying_remote_viewport &&
+                    self->remote_viewport_width > 0) {
+                    self->sync_remote_viewport();
+                }
                 return 0;
+            case 0x02E0: // WM_DPICHANGED
+                if (self->remote_viewport_width > 0 && self->remote_requested_width > 0) {
+                    if (!self->applying_remote_viewport)
+                        self->set_remote_viewport(self->remote_requested_width, self->remote_requested_height);
+                    return 0;
+                }
+                break;
             case WM_MOVE:
                 if (self->controller) self->controller->NotifyParentWindowPositionChanged();
                 break;
@@ -797,24 +851,50 @@ struct WebViewFetcher::Impl {
         view->CallDevToolsProtocolMethod(wmethod.c_str(), wparams.c_str(), cb.get());
     }
 
+    UINT window_dpi() const {
+        const UINT dpi = hwnd ? GetDpiForWindow(hwnd) : 0;
+        return dpi ? dpi : 96;
+    }
+
+    double browser_zoom() const {
+        double zoom = 1.0;
+        if (!controller || FAILED(controller->get_ZoomFactor(&zoom)) || !std::isfinite(zoom) || zoom <= 0.0)
+            return 1.0;
+        return zoom;
+    }
+
+    double browser_scale() const {
+        return (window_dpi() / 96.0) * browser_zoom();
+    }
+
     void current_viewport(int & width, int & height) const {
         width = 1280;
         height = 720;
-        if (remote_viewport_width > 0 && remote_viewport_height > 0) {
-            width = remote_viewport_width;
-            height = remote_viewport_height;
-            return;
-        }
         if (hwnd) {
             RECT r{};
             if (GetClientRect(hwnd, &r)) {
-                const int w = static_cast<int>(r.right - r.left);
-                const int h = static_cast<int>(r.bottom - r.top);
+                const double scale = browser_scale();
+                const int w = remote_pixels_to_css(static_cast<int>(r.right - r.left), scale);
+                const int h = remote_pixels_to_css(static_cast<int>(r.bottom - r.top), scale);
                 if (w > 0 && h > 0) {
                     width = w;
                     height = h;
+                    return;
                 }
             }
+        }
+        if (remote_viewport_width > 0 && remote_viewport_height > 0) {
+            width = remote_viewport_width;
+            height = remote_viewport_height;
+        }
+    }
+
+    void sync_remote_viewport() {
+        current_viewport(remote_viewport_width, remote_viewport_height);
+        std::lock_guard<std::mutex> lk(remote_m);
+        if (rstate.active) {
+            rstate.viewport_width = remote_viewport_width;
+            rstate.viewport_height = remote_viewport_height;
         }
     }
 
@@ -859,12 +939,52 @@ struct WebViewFetcher::Impl {
         resize_input.type = "resize";
         resize_input.width = width;
         resize_input.height = height;
-        std::string method, params, error;
-        if (!build_cdp_input_command(resize_input, method, params, error)) return;
-        // Use CSS pixels so Windows DPI scaling and the monitor size do not shrink the live page.
-        remote_viewport_width = width;
-        remote_viewport_height = height;
-        cdp_call(method, params);
+        std::string error;
+        if (!validate_remote_input(resize_input, error) || !hwnd || !controller) return;
+
+        // Preserve the requested CSS viewport, including portrait views taller than the
+        // desktop monitor. Windows DPI scaling determines the actual window size.
+        if (!remote_window_saved) {
+            remote_saved_placement = WINDOWPLACEMENT{};
+            remote_saved_placement.length = sizeof(WINDOWPLACEMENT);
+            remote_window_saved = GetWindowPlacement(hwnd, &remote_saved_placement) != FALSE &&
+                                  GetWindowRect(hwnd, &remote_saved_window) != FALSE;
+        }
+
+        applying_remote_viewport = true;
+        if (IsZoomed(hwnd)) {
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+
+        bool changed = false;
+        // Moving between monitors or changing DPI can take effect during the first resize.
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            const UINT dpi = window_dpi();
+            const double scale = browser_scale();
+            const int pw = remote_css_to_pixels(width, scale);
+            const int ph = remote_css_to_pixels(height, scale);
+            RECT outer{0, 0, pw, ph};
+            const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_STYLE));
+            const DWORD ex_style = static_cast<DWORD>(GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
+            const BOOL menu = GetMenu(hwnd) != nullptr;
+            if (!AdjustWindowRectExForDpi(&outer, style, menu, ex_style, dpi)) {
+                outer = RECT{0, 0, pw, ph};
+                AdjustWindowRectEx(&outer, style, menu, ex_style);
+            }
+            changed = SetWindowPos(hwnd, nullptr, 0, 0, outer.right - outer.left, outer.bottom - outer.top,
+                                   SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) != FALSE;
+            resize();
+            if (!changed) break;
+            RECT client{};
+            if (!GetClientRect(hwnd, &client) ||
+                (client.right - client.left == pw && client.bottom - client.top == ph)) break;
+        }
+        applying_remote_viewport = false;
+        if (changed) {
+            remote_requested_width = width;
+            remote_requested_height = height;
+        }
+        sync_remote_viewport();
     }
 
     void start_remote_screencast() {
@@ -922,14 +1042,24 @@ struct WebViewFetcher::Impl {
                          }
                          if (j.contains("data") && j["data"].is_string()) {
                              int fw = 0, fh = 0;
+                             current_viewport(fw, fh);
                              if (j.contains("metadata") && j["metadata"].is_object()) {
+                                 // Screencast metadata is in DIP; CDP mouse input uses CSS pixels.
                                  const auto & md = j["metadata"];
-                                 if (md.contains("deviceWidth") && md["deviceWidth"].is_number())
-                                     fw = static_cast<int>(md["deviceWidth"].get<double>());
-                                 if (md.contains("deviceHeight") && md["deviceHeight"].is_number())
-                                     fh = static_cast<int>(md["deviceHeight"].get<double>());
+                                 if (md.contains("deviceWidth") && md["deviceWidth"].is_number() &&
+                                     md.contains("deviceHeight") && md["deviceHeight"].is_number()) {
+                                     const double zoom = browser_zoom();
+                                     const double mw = md["deviceWidth"].get<double>() / zoom;
+                                     const double mh = md["deviceHeight"].get<double>() / zoom;
+                                     if (std::isfinite(mw) && std::isfinite(mh) && mw > 0.0 && mh > 0.0 &&
+                                         mw <= 16384.0 && mh <= 16384.0) {
+                                         const int dw = static_cast<int>(std::lround(mw));
+                                         const int dh = static_cast<int>(std::lround(mh));
+                                         fw = dw;
+                                         fh = dh;
+                                     }
+                                 }
                              }
-                             if (fw <= 0 || fh <= 0) current_viewport(fw, fh);
                              store_remote_frame(j["data"].get<std::string>(), fw, fh);
                          }
                          return S_OK;
@@ -968,40 +1098,81 @@ struct WebViewFetcher::Impl {
             if (active) closed_by_user = true;
             return;
         }
-        for (const auto & ev : batch) {
+        bool focus_prepared = false;
+        for (size_t i = 0; i < batch.size(); ++i) {
+            const auto & ev = batch[i];
             std::string method, params, err;
             if (build_cdp_input_command(ev, method, params, err)) {
                 if (ev.type == "resize") {
                     const int width = static_cast<int>(ev.width);
                     const int height = static_cast<int>(ev.height);
-                    if (view && !crashed && (width != remote_viewport_width || height != remote_viewport_height)) {
+                    if (view && !crashed &&
+                        (width != remote_requested_width || height != remote_requested_height)) {
                         set_remote_viewport(width, height);
-                        {
-                            std::lock_guard<std::mutex> lk(remote_m);
-                            if (rstate.active) {
-                                rstate.viewport_width = width;
-                                rstate.viewport_height = height;
-                            }
-                        }
                         cdp_call("Page.stopScreencast", "{}");
                         start_remote_screencast();
                     }
                 } else {
-                    cdp_call(method, params);
+                    // Clients send a hover immediately before a press; focus before that hover too.
+                    const bool precedes_press = ev.type == "mouseMoved" && i + 1 < batch.size() &&
+                                                batch[i + 1].type == "mousePressed" &&
+                                                validate_remote_input(batch[i + 1], err);
+                    if (!focus_prepared &&
+                        (ev.type == "mousePressed" || ev.type == "keyDown" || ev.type == "insertText" ||
+                         precedes_press)) {
+                        prepare_remote_input();
+                        focus_prepared = true;
+                    }
+                    const auto sequence = remote_input_sequence(
+                        ev, remote_has_previous_input ? &remote_previous_input : nullptr);
+                    for (const auto & input : sequence) {
+                        if (!build_cdp_input_command(input, method, params, err)) continue;
+                        cdp_call(method, params);
+                    }
                 }
+                remote_previous_input = ev;
+                remote_has_previous_input = true;
             }
+        }
+    }
+
+    void prepare_remote_input() {
+        if (!controller || !hwnd || !view || crashed) return;
+        BOOL visible = FALSE;
+        if (FAILED(controller->get_IsVisible(&visible)) || !visible)
+            controller->put_IsVisible(TRUE);
+
+        const HWND focus = GetFocus();
+        if (focus && focus != hwnd && IsChild(hwnd, focus)) return;
+
+        const HWND foreground = GetForegroundWindow();
+        controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        // Preserve the foreground application if moving focus activated this browser.
+        if (foreground && IsWindow(foreground) && foreground != hwnd && !IsChild(hwnd, foreground)) {
+            const HWND now = GetForegroundWindow();
+            if (now && now != foreground && (now == hwnd || IsChild(hwnd, now)))
+                SetForegroundWindow(foreground);
         }
     }
 
     void stop_remote_session() {
         if (view && !crashed) {
             cdp_call("Page.stopScreencast", "{}");
-            if (remote_viewport_width > 0) {
-                cdp_call("Emulation.clearDeviceMetricsOverride", "{}");
-            }
         }
         remote_viewport_width = 0;
         remote_viewport_height = 0;
+        remote_requested_width = 0;
+        remote_requested_height = 0;
+        remote_has_previous_input = false;
+        remote_previous_input = RemoteChallengeInput{};
+        if (remote_window_saved && hwnd && !IsIconic(hwnd) &&
+            remote_saved_placement.showCmd != SW_SHOWMINIMIZED) {
+            const RECT & saved = remote_saved_window;
+            SetWindowPos(hwnd, nullptr, 0, 0, saved.right - saved.left, saved.bottom - saved.top,
+                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            resize();
+        }
+        remote_window_saved = false;
         if (screencast_receiver && screencast_attached) {
             screencast_receiver->remove_DevToolsProtocolEventReceived(screencast_token);
             screencast_attached = false;

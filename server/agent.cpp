@@ -683,6 +683,58 @@ ChatRequest Agent::build_request(const json & conv, const std::string & system, 
         if (all.is_object() && !id.empty() && all.contains(id) && all[id].is_array()) imagined = all[id];
         for (const json & it : items) item_ids.insert(it.value("id", ""));
     }
+    // Keep only the newest browser screenshots in the model's prompt, and age them out after
+    // later replies. Tool-call rounds within one user turn count as part of the same reply.
+    // Stored history and image files are unchanged so the UI can still show them for debugging.
+    std::map<const json *, std::vector<std::string>> retained_browser;
+    if (see_generated) {
+        const auto matches = [](const std::string & tool, const std::string & name) {
+            return tool == name || (tool.size() > name.size() + 1 &&
+                                    tool.compare(tool.size() - name.size(), name.size(), name) == 0 &&
+                                    tool[tool.size() - name.size() - 1] == '_');
+        };
+        size_t kept = 0;
+        int later_replies = 0;
+        bool turn_replied = false;
+        for (size_t i = items.size(); i-- > 0 && kept < 3;) {
+            const json & it = items[i];
+            const std::string kind = it.value("kind", "");
+            if (kind == "user") {
+                // Crossing into the preceding user's turn: this later turn, if answered, ages its screenshots.
+                if (turn_replied) ++later_replies;
+                turn_replied = false;
+                if (later_replies >= 3) break;
+                continue;
+            }
+            if (kind != "assistant") continue;
+            const bool calls = it.contains("tool_calls") && it["tool_calls"].is_array() && !it["tool_calls"].empty();
+            if (!calls) {
+                if (!it.value("text", "").empty()) turn_replied = true;
+                continue;
+            }
+            for (auto c = it["tool_calls"].rbegin(); c != it["tool_calls"].rend() && kept < 3; ++c) {
+                const auto ti = tool_items.find(c->value("id", ""));
+                if (ti == tool_items.end()) continue;
+                const json & tool_item = *ti->second;
+                const std::string name = tool_item.value("tool", "");
+                if (tool_item.value("state", "") != "done") continue;
+                if (!matches(name, "browser_read") && !matches(name, "browser_click") &&
+                    !matches(name, "browser_type") && !matches(name, "browser_scroll"))
+                    continue;
+                const std::vector<std::string> files = generated_names_in(tool_item.value("result", ""));
+                std::vector<std::string> selected;
+                for (auto f = files.rbegin(); f != files.rend() && kept < 3; ++f) {
+                    ChatImage img;
+                    if (read_generated_image(generated_dir, *f, img)) {
+                        selected.insert(selected.begin(), *f);
+                        ++kept;
+                    }
+                }
+                retained_browser[&tool_item] = std::move(selected);
+            }
+        }
+    }
+
     // A user message showing the generated images `files`, after the text `lead`; none when no
     // file can be read.
     const auto show_generated = [&](const std::string & lead, const std::vector<std::string> & files) {
@@ -776,18 +828,19 @@ ChatRequest Agent::build_request(const json & conv, const std::string & system, 
                 if (is_generate && tool_item.value("state", "") == "done")
                     show_generated("The image the generate_image tool just made, as the person sees it in the chat:",
                                    generated_names_in(tool_item.value("result", "")));
-                if (is_browser_read && tool_item.value("state", "") == "done")
-                    show_generated("Screenshot of the current interactive browser page from browser_read:",
-                                   generated_names_in(tool_item.value("result", "")));
+                const auto browser_kept = retained_browser.find(&tool_item);
+                const std::vector<std::string> browser_files =
+                    browser_kept == retained_browser.end() ? std::vector<std::string>() : browser_kept->second;
+                if (is_browser_read && tool_item.value("state", "") == "done" && !browser_files.empty())
+                    show_generated("Screenshot of the current interactive browser page from browser_read:", browser_files);
                 // browser_click, browser_type and browser_scroll end with a screenshot of the page
                 // after the action, named the same way.
                 for (const std::string act : {"browser_click", "browser_type", "browser_scroll"}) {
                     const bool is_action = tool_name == act || (tool_name.size() > act.size() + 1 &&
                         tool_name.compare(tool_name.size() - act.size(), act.size(), act) == 0 &&
                         tool_name[tool_name.size() - act.size() - 1] == '_');
-                    if (is_action && tool_item.value("state", "") == "done")
-                        show_generated("Screenshot of the interactive browser page after " + act + ":",
-                                       generated_names_in(tool_item.value("result", "")));
+                    if (is_action && tool_item.value("state", "") == "done" && !browser_files.empty())
+                        show_generated("Screenshot of the interactive browser page after " + act + ":", browser_files);
                 }
                 show_imagined_after(tool_item.value("id", ""));
             }

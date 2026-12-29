@@ -62,6 +62,7 @@
   let made = $derived(chatImagesAvailable() && item.state === 'done' ? toolImages(item.result) : []);
   let madeSrc = $state<Record<string, string>>({});
   $effect(() => {
+    if (browserScreenshots && !screenshotOpen) return;
     for (const f of made) {
       if (madeSrc[f] || webChatImages()) continue;
       imageGen.read(f).then((src) => {
@@ -72,6 +73,13 @@
   // The title open_preview was given, if any: the drawer header shows it.
   let previewTitle = $derived(item.tool === 'open_preview' ? (previewRequest(item)?.title ?? '') : '');
   let resultText = $derived(item.result && made.length ? withoutToolImages(item.result) : item.result);
+  // Browser screenshots are for debugging: keep them behind a closed disclosure.
+  let browserScreenshots = $derived(
+    ['browser_read', 'browser_click', 'browser_type', 'browser_scroll'].some(
+      (name) => item.tool === name || item.tool.endsWith('_' + name),
+    ),
+  );
+  let screenshotOpen = $state(false);
 </script>
 
 <div class="tool" class:waiting role="group" aria-label={item.title}>
@@ -121,9 +129,25 @@
       {#if resultText}<pre class="result">{resultText}</pre>{/if}
     </div>
   {/if}
-  {#each made as f (f)}
-    <GeneratedImage prompt={typeof item.args?.prompt === 'string' ? item.args.prompt : ''} src={madeSrc[f]} file={f} />
-  {/each}
+  {#if browserScreenshots && made.length}
+    <details class="screenshot" bind:open={screenshotOpen}>
+      <summary>
+        <Icon name={screenshotOpen ? 'chevronDown' : 'chevronRight'} size={16} />
+        {t('tool.screenshot')}
+      </summary>
+      {#if screenshotOpen}
+        <div class="body">
+          {#each made as f (f)}
+            <GeneratedImage prompt={typeof item.args?.prompt === 'string' ? item.args.prompt : ''} src={madeSrc[f]} file={f} />
+          {/each}
+        </div>
+      {/if}
+    </details>
+  {:else}
+    {#each made as f (f)}
+      <GeneratedImage prompt={typeof item.args?.prompt === 'string' ? item.args.prompt : ''} src={madeSrc[f]} file={f} />
+    {/each}
+  {/if}
 </div>
 
 <style>
@@ -185,6 +209,20 @@
   .approval {
     background: var(--warn-tint);
     border-radius: 0 0 var(--radius) var(--radius);
+  }
+  .screenshot summary {
+    display: flex;
+    align-items: center;
+    gap: var(--s1);
+    padding: var(--s1) var(--s2) var(--s1) var(--s3);
+    border-top: var(--edge) solid var(--line);
+    color: var(--muted);
+    font-size: var(--fs-sm);
+    cursor: pointer;
+    list-style: none;
+  }
+  .screenshot summary::-webkit-details-marker {
+    display: none;
   }
   .lead {
     display: flex;

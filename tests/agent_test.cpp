@@ -1769,6 +1769,7 @@ static void external_agent_tests() {
 // MCP servers: FakeAcpAgent's JSON-RPC peer, answering as an MCP server.
 
 struct FakeMcp {
+    bool browser_read = false;
     std::atomic<int> starts{0};
     std::atomic<bool> initialized{false};
     std::string protocol;
@@ -1807,14 +1808,15 @@ static McpHub::StartFn fake_mcp_start(FakeMcp & state) {
                             {"description", "Say it back"},
                             {"inputSchema", {{"type", "object"}, {"properties", {{"text", {{"type", "string"}}}}}}}}}},
                          {"nextCursor", "p2"}});
-            } else if (method == "tools/list") {
-                a.reply(m, {{"tools",
-                         {{{"name", "boom"}},
-                          {{"name", "slow"}},
-                          {{"name", "generate_image"}},
-                          {{"name", "browser_click"}},
-                          {{"name", "browser_type"}},
-                          {{"name", "browser_scroll"}}}}});
+          } else if (method == "tools/list") {
+                  json tools = json::array({{{"name", "boom"}},
+                                            {{"name", "slow"}},
+                                            {{"name", "generate_image"}},
+                                            {{"name", "browser_click"}},
+                                            {{"name", "browser_type"}},
+                                            {{"name", "browser_scroll"}}});
+                  if (state.browser_read) tools.push_back({{"name", "browser_read"}});
+                    a.reply(m, {{"tools", tools}});
             } else if (method == "tools/call") {
                 const std::string tool = p.value("name", "");
                 if (tool == "generate_image")
@@ -1822,11 +1824,16 @@ static McpHub::StartFn fake_mcp_start(FakeMcp & state) {
                                  {{{"type", "text"},
                                     {"text", "Generated the image in 3 s and saved it as img-1.png. It is shown to the "
                                              "person in the chat. [[vocalmoe-image:img-1.png]]"}}}}});
-                else if (tool == "browser_click" || tool == "browser_type" || tool == "browser_scroll")
+                else if (tool == "browser_read" || tool == "browser_click" || tool == "browser_type" ||
+                         tool == "browser_scroll") {
+                    const json args = p.value("arguments", json::object());
+                    const std::string shot = args.is_object() ? args.value("shot", std::string("browser-1.png"))
+                                                              : std::string("browser-1.png");
                     a.reply(m, {{"content",
                                  {{{"type", "text"},
                                    {"text", "Acted on the page.\nURL: https://example.com/\nViewport: 1280 x 720 CSS px\n"
-                                            "[[vocalmoe-image:browser-1.png]]"}}}}});
+                                            "[[vocalmoe-image:" + shot + "]]"}}}}});
+                }
                 else if (tool == "echo")
                     a.reply(m, {{"content",
                                  {{{"type", "text"}, {"text", p["arguments"].value("text", "")}},
@@ -2521,6 +2528,121 @@ static void browser_action_feedback_tests() {
     }
 }
 
+static void browser_screenshot_pruning_tests() {
+    FakeMcp state;
+    state.browser_read = true;
+    auto hub = std::make_unique<McpHub>(mcp_servers({"srv"}), fake_mcp_start(state));
+    McpHub * h = hub.get();
+    auto rig = std::make_unique<Rig>(true, true, [h](AgentDeps & d) {
+        d.mcp = h;
+        d.vision = [] { return true; };
+    });
+    const fs::path dir = rig->data.path / "generated_images";
+    fs::create_directories(dir);
+    const std::string png = std::string("\x89PNG\r\n\x1a\n", 8);
+    for (int i = 1; i <= 6; ++i)
+        spit(dir / ("browser-" + std::to_string(i) + ".png"), png + "browser-" + std::to_string(i));
+    spit(dir / "img-1.png", png + "generated");
+    spit(dir / "img-2.png", png + "imagine");
+
+    const auto images = [](const GenerateRequest & r) {
+        std::vector<std::string> out;
+        for (const ChatMessage & m : r.messages)
+            for (const ChatImage & im : m.images) out.push_back(im.bytes);
+        return out;
+    };
+    const auto shots = [&](int first, int last, bool other = true) {
+        std::vector<std::string> out;
+        if (other) {
+            out.push_back(png + "imagine");
+            out.push_back(png + "generated");
+        }
+        for (int i = first; i <= last; ++i) out.push_back(png + "browser-" + std::to_string(i));
+        return out;
+    };
+    const auto wrappers = [](const GenerateRequest & r) {
+        size_t n = 0;
+        for (const ChatMessage & m : r.messages)
+            if (m.role == "user" && m.content.rfind("Screenshot of the", 0) == 0) ++n;
+        return n;
+    };
+
+    const std::string c = rig->conversation("full");
+    spit(dir / "chats.json", json{{c, json::array({json{{"id", "imagine-1"}, {"file", "img-2.png"},
+                                                        {"prompt", "a red fox"}, {"after", ""}}})}}.dump());
+    const std::vector<std::string> tools = {"srv_browser_read", "srv_browser_click", "srv_browser_type",
+                                            "srv_browser_scroll", "srv_browser_read"};
+    std::vector<Turn> turns = {{"", {call("srv_generate_image", {{"prompt", "a cat"}})}}};
+    for (size_t i = 0; i < tools.size(); ++i)
+        turns.push_back({"", {call(tools[i], {{"shot", "browser-" + std::to_string(i + 1) + ".png"}})}});
+    turns.push_back({"Done browsing.", {}});
+    rig->say(turns);
+    json item;
+    rig->agent->send(c, "browse the web", json::array(), false, false, item);
+    check(rig->wait_done(c), "browser pruning: the browsing run ends");
+    GenerateRequest r = rig->last_request();
+    check(images(r) == shots(3, 5) && wrappers(r) == 3,
+          "browser pruning: five browser actions leave only the last three screenshots in the model request");
+
+    std::vector<GenerateRequest> requests;
+    {
+        std::lock_guard<std::mutex> lk(rig->script.m);
+        requests = rig->script.requests;
+    }
+    check(requests.size() == 7 && images(requests[4]) == shots(1, 3) && images(requests[5]) == shots(2, 4),
+          "browser pruning: older screenshots leave the model request as browsing continues");
+    const json stored_tools = rig->items_of(c, "tool");
+    bool stored = stored_tools.size() == 6;
+    for (size_t i = 1; i < stored_tools.size(); ++i) {
+        const std::string marker = "[[vocalmoe-image:browser-" + std::to_string(i) + ".png]]";
+        stored = stored && stored_tools[i].value("result", "").find(marker) != std::string::npos &&
+                 fs::is_regular_file(dir / ("browser-" + std::to_string(i) + ".png"));
+        bool text = false;
+        for (const ChatMessage & m : r.messages)
+            if (m.role == "tool" && m.content.find(marker) != std::string::npos) text = true;
+        stored = stored && text;
+    }
+    check(stored, "browser pruning: stored screenshots, their markers and the tool result text remain");
+
+    for (int reply = 1; reply <= 4; ++reply) {
+        rig->say({{"Follow-up reply.", {}}});
+        rig->agent->send(c, "tell me more", json::array(), false, false, item);
+        check(rig->wait_done(c), "browser pruning: the follow-up run ends");
+        r = rig->last_request();
+        if (reply <= 3)
+            check(images(r) == shots(3, 5),
+                  "browser pruning: screenshots remain while fewer than three later replies are complete");
+        else
+            check(images(r) == shots(1, 0) && wrappers(r) == 0,
+                  "browser pruning: after three later replies, screenshots and their wrapper messages are omitted");
+    }
+    check(images(r) == std::vector<std::string>({png + "imagine", png + "generated"}),
+          "browser pruning: generate_image and /imagine images remain after browser screenshots expire");
+
+    // A new screenshot starts its own age; previous ones do not return.
+    rig->say({{"", {call("srv_browser_read", {{"shot", "browser-6.png"}})}}, {"New page.", {}}});
+    rig->agent->send(c, "browse again", json::array(), false, false, item);
+    check(rig->wait_done(c), "browser pruning: the second browsing run ends");
+    r = rig->last_request();
+    check(images(r) == shots(6, 6) && wrappers(r) == 1,
+          "browser pruning: a new screenshot is sent without restoring expired ones");
+
+    // Several calls in one model response are limited image by image too.
+    const std::string parallel = rig->conversation("full");
+    std::vector<ChatToolCall> together;
+    for (int i = 1; i <= 5; ++i)
+        together.push_back(call(tools[static_cast<size_t>(i - 1)], {{"shot", "browser-" + std::to_string(i) + ".png"}}));
+    together.push_back(call("srv_generate_image", {{"prompt", "a cat"}}));
+    rig->say({{"", together}, {"Done.", {}}});
+    rig->agent->send(parallel, "browse in parallel", json::array(), false, false, item);
+    check(rig->wait_done(parallel), "browser pruning: parallel browser actions end");
+    std::vector<std::string> expected = shots(3, 5, false);
+    expected.push_back(png + "generated");
+    r = rig->last_request();
+    check(images(r) == expected && wrappers(r) == 3,
+          "browser pruning: parallel calls keep the last three screenshots and the generated image");
+}
+
 int main() {
     confinement_tests();
     classifier_tests();
@@ -2549,6 +2671,7 @@ int main() {
     mcp_agent_tests();
     generated_image_feedback_tests();
     browser_action_feedback_tests();
+    browser_screenshot_pruning_tests();
     if (failures) {
         std::printf("\n%d check(s) FAILED\n", failures);
         return 1;

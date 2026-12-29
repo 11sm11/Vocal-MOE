@@ -252,6 +252,7 @@ export const en = {
   'tool.state.running': 'Running',
   'tool.state.waiting': 'Waiting for you',
   'tool.state.done': 'Done',
+  'tool.screenshot': 'Screenshot',
   'tool.state.denied': 'Not allowed',
   'tool.state.error': 'Failed',
   'approval.lead': 'Nothing has happened yet. The agent wants to do this:',

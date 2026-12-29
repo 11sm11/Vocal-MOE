@@ -18,6 +18,8 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <iterator>
+#include <set>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -600,6 +602,53 @@ RunConfig Agent::settings() const {
     return d_.config ? d_.config() : RunConfig{};
 }
 
+namespace {
+
+// Local image generation (desktop/image_gen.h) saves its images in <data>/generated_images and names
+// the one a generate_image call made with [[vocalmoe-image:<file>]] at the end of the tool result;
+// the /imagine and /edit images of a conversation are listed in generated_images/chats.json.
+constexpr const char * k_generated_marker_open = "[[vocalmoe-image:";
+
+// A bare generated image file name, as the generated-image routes accept it.
+bool generated_image_name_ok(const std::string & n) {
+    if (n.size() < 5 || n.size() > 120 || n.compare(n.size() - 4, 4, ".png") != 0) return false;
+    return n.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") == std::string::npos &&
+           n.find("..") == std::string::npos;
+}
+
+// The images a generate_image result names, in order.
+std::vector<std::string> generated_names_in(const std::string & result) {
+    std::vector<std::string> names;
+    const std::string open = k_generated_marker_open;
+    for (size_t at = result.find(open); at != std::string::npos; at = result.find(open, at)) {
+        const size_t start = at + open.size();
+        const size_t end = result.find("]]", start);
+        if (end == std::string::npos) break;
+        names.push_back(result.substr(start, end - start));
+        at = end + 2;
+    }
+    return names;
+}
+
+// A generated image's bytes, for the projector; false when there is no such image or it is too large.
+bool read_generated_image(const fs::path & dir, const std::string & name, ChatImage & out) {
+    if (!generated_image_name_ok(name)) return false;
+    std::error_code ec;
+    const fs::path p = dir / name;
+    if (!fs::is_regular_file(p, ec)) return false;
+    const auto size = fs::file_size(p, ec);
+    if (ec || size == 0 || size > k_max_image_bytes) return false;
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return false;
+    std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (bytes.empty() || bytes.size() > k_max_image_bytes) return false;
+    out.bytes = std::move(bytes);
+    out.mime = "image/png";
+    return true;
+}
+
+} // namespace
+
 ChatRequest Agent::build_request(const json & conv, const std::string & system, bool remote, bool think) const {
     ChatRequest req;
     const bool provider_route = conv.value("route", "local") != "local";
@@ -607,13 +656,60 @@ ChatRequest Agent::build_request(const json & conv, const std::string & system, 
     const json & items = conv["items"];
     // What each call got back, by its id.
     std::map<std::string, std::string> answers;
+    std::map<std::string, const json *> tool_items; // the tool item of each call, by its id
     for (const json & it : items) {
         const std::string call = it.value("call_id", "");
         if (call.empty()) continue;
         std::string r = it.value("result", "");
         if (it.value("shortened", false)) r = cap_text(r, k_shortened_result_bytes);
         answers[call] = r;
+        if (it.value("kind", "") == "tool") tool_items[call] = &it;
     }
+    // A model that reads images (an image projector loaded) is also shown the images image
+    // generation made in this conversation, so it sees what the person sees. Without one, the
+    // request stays as it was: the tool results' text only.
+    const bool see_generated = !provider_route && d_.store && d_.vision && d_.vision();
+    const fs::path generated_dir =
+        see_generated ? fs::u8path(d_.store->data_dir()) / "generated_images" : fs::path();
+    // The /imagine and /edit images kept with this conversation: [{file, prompt, after}].
+    json imagined = json::array();
+    std::set<std::string> item_ids;
+    if (see_generated) {
+        std::ifstream f(generated_dir / "chats.json", std::ios::binary);
+        std::stringstream ss;
+        ss << f.rdbuf();
+        const json all = json::parse(ss.str(), nullptr, false);
+        const std::string id = conv.value("id", "");
+        if (all.is_object() && !id.empty() && all.contains(id) && all[id].is_array()) imagined = all[id];
+        for (const json & it : items) item_ids.insert(it.value("id", ""));
+    }
+    // A user message showing the generated images `files`, after the text `lead`; none when no
+    // file can be read.
+    const auto show_generated = [&](const std::string & lead, const std::vector<std::string> & files) {
+        ChatMessage m{"user", lead};
+        for (const std::string & file : files) {
+            ChatImage img;
+            if (read_generated_image(generated_dir, file, img)) {
+                place_images(m.content, 1);
+                m.images.push_back(std::move(img));
+            }
+        }
+        if (!m.images.empty()) req.messages.push_back(std::move(m));
+    };
+    // The /imagine images that follow the item `after` ("": those before any item, or whose item
+    // is gone).
+    const auto show_imagined_after = [&](const std::string & after) {
+        for (const json & im : imagined) {
+            if (!im.is_object()) continue;
+            std::string at = im.value("after", "");
+            if (!at.empty() && !item_ids.count(at)) at.clear();
+            if (at != after) continue;
+            const std::string prompt = im.value("prompt", "");
+            show_generated("The image made by /imagine or /edit" + (prompt.empty() ? std::string() : " for: " + prompt),
+                           {im.value("file", "")});
+        }
+    };
+    if (see_generated) show_imagined_after("");
     for (const json & it : items) {
         const std::string kind = it.value("kind", "");
         if (kind == "user") {
@@ -632,6 +728,7 @@ ChatRequest Agent::build_request(const json & conv, const std::string & system, 
                     }
                 }
             req.messages.push_back(std::move(m));
+            if (see_generated) show_imagined_after(it.value("id", ""));
         } else if (kind == "assistant") {
             ChatMessage m{"assistant", it.value("text", "")};
             if (it.contains("tool_calls") && it["tool_calls"].is_array())
@@ -645,7 +742,10 @@ ChatRequest Agent::build_request(const json & conv, const std::string & system, 
                     m.tool_calls.push_back(
                         {c.value("id", ""), c.value("name", ""), object && !text.empty() ? text : "{}"});
                 }
-            if (m.content.empty() && m.tool_calls.empty()) continue;
+            if (m.content.empty() && m.tool_calls.empty()) {
+                if (see_generated) show_imagined_after(it.value("id", ""));
+                continue;
+            }
             req.messages.push_back(m);
             // Every call is answered, in the order it was made; one the run never reached (a stop)
             // says so, since a template may refuse a call with no answer.
@@ -656,7 +756,30 @@ ChatRequest Agent::build_request(const json & conv, const std::string & system, 
                 t.tool_call_id = c.id;
                 t.name = c.name;
                 req.messages.push_back(t);
+                if (!see_generated) continue;
+                const auto ti = tool_items.find(c.id);
+                if (ti == tool_items.end()) continue;
+                const json & tool_item = *ti->second;
+                // The image a generate_image call made, read from the stored result: a shortened
+                // result may have lost its marker.
+                const std::string tool_name = tool_item.value("tool", "");
+                const std::string gen = "generate_image";
+                // The desktop's tool server names it generate_image; a prefixed MCP server, <server>_generate_image.
+                // An edit (reference_file) is the same tool and names its new image the same way.
+                const bool is_generate = tool_name == gen || (tool_name.size() > gen.size() + 1 &&
+                    tool_name.compare(tool_name.size() - gen.size(), gen.size(), gen) == 0 &&
+                    tool_name[tool_name.size() - gen.size() - 1] == '_');
+                if (is_generate && tool_item.value("state", "") == "done")
+                    show_generated("The image the generate_image tool just made, as the person sees it in the chat:",
+                                   generated_names_in(tool_item.value("result", "")));
+                show_imagined_after(tool_item.value("id", ""));
             }
+            // An image kept after this answer follows its calls' results, so the calls stay
+            // answered right after the answer that made them.
+            if (see_generated) show_imagined_after(it.value("id", ""));
+        } else if (see_generated) {
+            // A notice is not shown to the model; an image kept after one follows it all the same.
+            show_imagined_after(it.value("id", ""));
         }
     }
     req.tools = tools_for(conv, remote);

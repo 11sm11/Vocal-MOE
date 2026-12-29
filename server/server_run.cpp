@@ -530,6 +530,7 @@ int wire_app(App & app, const Options & o, const StartPaths & paths, bool load_b
         deps.config = [&app] { return app.store.config(); };
         deps.net = app.net.get();
         deps.mcp = app.mcp.get();
+        deps.vision = [&app] { return app.host.vision(); };
         deps.bundled_skills_dir = o.skills_dir.empty() ? (exe / "skills").u8string() : o.skills_dir;
         deps.user_skills_dir = (fs::u8path(data_dir) / "skills").u8string();
         deps.tools = !o.chat_only;

@@ -87,6 +87,10 @@ struct AgentDeps {
     std::function<RunConfig()> config;
     HttpFetch * net = nullptr;           // the providers; null: none
     McpHub * mcp = nullptr;              // the MCP servers' tools; null: none
+    // Whether the loaded model reads images (an image projector, mmproj, is loaded). When it does,
+    // the images local image generation made in a conversation are shown to the model too.
+    // Null: it does not, and generated images stay text in the tool results.
+    std::function<bool()> vision;
     std::string bundled_skills_dir;      // `skills/` beside the executable
     std::string user_skills_dir;         // `<data>/skills`
     bool tools = true;                   // false: plain chat (--chat-only), no tools and no agent prompt

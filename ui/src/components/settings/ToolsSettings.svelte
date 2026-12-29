@@ -380,6 +380,7 @@
     <div class="row mcp-modes">
       <button type="button" class:primary={!draft.jsonMode} onclick={() => setDraftMode(target, false)}>{t('tools.mcp.mode.form')}</button>
       <button type="button" class:primary={draft.jsonMode} onclick={() => setDraftMode(target, true)}>{t('tools.mcp.mode.json')}</button>
+      <button type="button" class="primary" onclick={() => saveMcp(target)}>{t('tools.mcp.save')}</button>
     </div>
 
     <label class="field">

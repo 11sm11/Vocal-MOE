@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import {
   approvalTitle,
   emptyMcpDraft,
@@ -138,5 +139,37 @@ describe('MCP backup restore', () => {
     expect(r.message).toBe('failed');
     expect(r.state).toBe(current);
     expect(list).not.toHaveBeenCalled();
+  });
+});
+
+describe('MCP editor Save button', () => {
+  // The MCP editor is one snippet for the Form and JSON views, used for a saved server and a new one:
+  // its Save button sits after both views' fields, outside the JSON-only branch, and saves through saveMcp.
+  const src = readFileSync(new URL('../components/settings/ToolsSettings.svelte', import.meta.url), 'utf8');
+  const start = src.indexOf('{#snippet mcpEditor(');
+  const editor = src.slice(start, src.indexOf('{/snippet}', start));
+
+  it('shows Save in the Form view as in the JSON view, for existing and new servers', () => {
+    const branch = editor.indexOf('{#if draft.jsonMode}');
+    const branchEnd = editor.indexOf('{/if}', editor.indexOf('{:else}', branch));
+    const top = editor.indexOf('<div class="row mcp-modes">');
+    const topEnd = editor.indexOf('</div>', top);
+    expect(editor.slice(top, topEnd)).toContain('<button type="button" class="primary" onclick={() => saveMcp(target)}>');
+    const save = editor.lastIndexOf('onclick={() => saveMcp(target)}');
+    expect(start).toBeGreaterThan(-1);
+    expect(branch).toBeGreaterThan(-1);
+    expect(save).toBeGreaterThan(branchEnd);
+    expect(editor.slice(save, editor.indexOf('</button>', save))).toContain("t('tools.mcp.save')");
+    expect(editor.match(/saveMcp\(target\)/g)).toHaveLength(2);
+    expect(src).toContain('{@render mcpEditor(mcpDrafts[srv.name], srv.name, false,');
+    expect(src).toContain("{@render mcpEditor(newMcpDraft, '__new__', true,");
+  });
+
+  it('builds a form payload that save sends, and reports a form error', () => {
+    const draft = { ...emptyMcpDraft(), name: 'edited', command: 'python', scriptPath: 'C:\\m.py' };
+    expect(draft.jsonMode).toBe(false);
+    const built = mcpDraftToPayload(draft);
+    expect(built.ok).toBe(true);
+    expect(mcpDraftToPayload({ ...draft, name: '  ' }).ok).toBe(false);
   });
 });

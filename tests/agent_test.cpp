@@ -19,7 +19,6 @@
 //   * stores: a key is never in a listing or the providers file, and its file is the owner's only;
 //   * which routes answer only to this computer.
 //
-// Checks are explicit (not <cassert>): the Release build defines NDEBUG, which compiles assert out.
 
 #include "access.h"
 #include "rag_store.h"
@@ -1809,10 +1808,15 @@ static McpHub::StartFn fake_mcp_start(FakeMcp & state) {
                             {"inputSchema", {{"type", "object"}, {"properties", {{"text", {{"type", "string"}}}}}}}}}},
                          {"nextCursor", "p2"}});
             } else if (method == "tools/list") {
-                a.reply(m, {{"tools", {{{"name", "boom"}}, {{"name", "slow"}}}}});
+                a.reply(m, {{"tools", {{{"name", "boom"}}, {{"name", "slow"}}, {{"name", "generate_image"}}}}});
             } else if (method == "tools/call") {
                 const std::string tool = p.value("name", "");
-                if (tool == "echo")
+                if (tool == "generate_image")
+                    a.reply(m, {{"content",
+                                 {{{"type", "text"},
+                                    {"text", "Generated the image in 3 s and saved it as img-1.png. It is shown to the "
+                                             "person in the chat. [[vocalmoe-image:img-1.png]]"}}}}});
+                else if (tool == "echo")
                     a.reply(m, {{"content",
                                  {{{"type", "text"}, {"text", p["arguments"].value("text", "")}},
                                   {{"type", "image"}, {"data", "x"}}}}});
@@ -1865,7 +1869,7 @@ static void mcp_tests() {
     McpHub hub(mcp_servers({"srv", "broken"}, 300), fake_mcp_start(state));
     check(state.starts == 0, "mcp: nothing starts before its tools are wanted");
     const std::vector<McpTool> tools = hub.tools();
-    check(tools.size() == 3 && tools[0].exposed_name() == "srv_echo" && tools[2].exposed_name() == "srv_slow" &&
+    check(tools.size() == 4 && tools[0].exposed_name() == "srv_echo" && tools[2].exposed_name() == "srv_slow" &&
               tools[0].input_schema.value("type", "") == "object",
           "mcp: the tools of every page, named <server>_<tool>");
     {
@@ -1901,7 +1905,7 @@ static void mcp_tests() {
     // Reload replaces the configured servers cleanly and starts the new set on demand.
     hub.reload(mcp_servers({"srv2"}, 300));
     const std::vector<McpTool> after_reload = hub.tools();
-    check(after_reload.size() == 3 && after_reload[0].exposed_name() == "srv2_echo" &&
+    check(after_reload.size() == 4 && after_reload[0].exposed_name() == "srv2_echo" &&
               !hub.call("srv", "echo", json::object(), text),
           "mcp: reload swaps servers and drops removed ones");
     hub.shutdown();
@@ -2333,6 +2337,127 @@ static void memory_tests() {
     }
 }
 
+
+// Generated images fed back to a model that reads images (AgentDeps::vision): the image a
+// generate_image call made, and the /imagine images kept with the conversation, follow their item
+// as a user message carrying the image; a model without a projector gets the text only.
+static void generated_image_feedback_tests() {
+    FakeMcp state;
+    auto hub = std::make_unique<McpHub>(mcp_servers({"srv"}), fake_mcp_start(state));
+    McpHub * h = hub.get();
+    bool vision = false;
+    auto rig = std::make_unique<Rig>(true, true, [h, &vision](AgentDeps & d) {
+        d.mcp = h;
+        d.vision = [&vision] { return vision; };
+    });
+    const fs::path dir = rig->data.path / "generated_images";
+    fs::create_directories(dir);
+    const std::string png = std::string("\x89PNG\r\n\x1a\n", 8) + "generated-bytes";
+    spit(dir / "img-1.png", png);
+    spit(dir / "img-2.png", png + "-imagine");
+    const std::string marker = image_marker();
+    const auto shown = [&](const GenerateRequest & r) {
+        std::vector<const ChatMessage *> out;
+        for (const ChatMessage & m : r.messages)
+            if (!m.images.empty()) out.push_back(&m);
+        return out;
+    };
+    // full mode: the MCP call runs without asking.
+    {
+        vision = true;
+        const std::string c = rig->conversation("full");
+        spit(dir / "chats.json", json{{c, json::array({json{{"id", "imagine-1"}, {"file", "img-2.png"},
+                                                            {"prompt", "a red fox"}, {"after", ""}}})}}.dump());
+        rig->say({{"", {call("srv_generate_image", {{"prompt", "a cat"}})}}, {"Here it is.", {}}});
+        json item;
+        rig->agent->send(c, "draw a cat", json::array(), false, false, item);
+        check(rig->wait_done(c), "generated image: the run ends");
+        const GenerateRequest r = rig->last_request();
+        const auto images = shown(r);
+
+        check(images.size() == 2, "generated image: with a projector, the /imagine image and the tool's image are shown");
+        if (images.size() == 2) {
+            check(images[0]->role == "user" && images[0]->images[0].bytes == png + "-imagine" &&
+                      images[0]->content.find("a red fox") != std::string::npos &&
+                      images[0]->content.find(marker) != std::string::npos,
+                  "generated image: the /imagine image kept before any item opens the conversation");
+            check(images[1]->role == "user" && images[1]->images.size() == 1 && images[1]->images[0].bytes == png &&
+                      images[1]->content.find(marker) != std::string::npos,
+                  "generated image: the generate_image result is followed by the image itself");
+            for (size_t i = 0; i < r.messages.size(); ++i)
+                if (&r.messages[i] == images[1])
+                    check(i > 0 && r.messages[i - 1].role == "tool" &&
+                              r.messages[i - 1].content.find("[[vocalmoe-image:img-1.png]]") != std::string::npos,
+                          "generated image: it follows the generate_image tool result");
+        }
+        const json tool = rig->items_of(c, "tool")[0];
+        check(tool.value("result", "").find("[[vocalmoe-image:img-1.png]]") != std::string::npos,
+              "generated image: the stored tool result keeps its marker");
+        // The conversation is read again later: the image is still in context.
+        rig->say({{"Still here.", {}}});
+        rig->agent->send(c, "what do you see?", json::array(), false, false, item);
+        check(rig->wait_done(c) && shown(rig->last_request()).size() == 2,
+              "generated image: a later turn still carries the images");
+    }
+    {
+        vision = false;
+        const std::string c = rig->conversation("full");
+        spit(dir / "chats.json", json{{c, json::array({json{{"id", "imagine-2"}, {"file", "img-2.png"},
+                                                            {"prompt", "a red fox"}, {"after", ""}}})}}.dump());
+        rig->say({{"", {call("srv_generate_image", {{"prompt", "a cat"}})}}, {"Here it is.", {}}});
+        json item;
+        rig->agent->send(c, "draw a cat", json::array(), false, false, item);
+        check(rig->wait_done(c), "generated image: without a projector, the run ends");
+        const GenerateRequest r = rig->last_request();
+        bool tool_seen = false;
+        for (const ChatMessage & m : r.messages)
+            tool_seen = tool_seen || (m.role == "tool" && m.content.find("[[vocalmoe-image:img-1.png]]") != std::string::npos);
+        check(shown(r).empty() && tool_seen, "generated image: without a projector, the text-only tool result stays");
+        check(rig->conv(c).value("state", "") != "error", "generated image: without a projector, no error");
+    }
+    {
+        // Edits: generate_image with reference_file saves its edited image with the same marker, and
+        // /edit keeps its image in chats.json as /imagine does, after the item it follows.
+        vision = true;
+        spit(dir / "img-1.png", png);
+        const std::string c = rig->conversation("full");
+        rig->say({{"Drawn.", {}}});
+        json item;
+        rig->agent->send(c, "hello", json::array(), false, false, item);
+        check(rig->wait_done(c), "edited image: the first turn ends");
+        const std::string after = rig->items_of(c, "assistant")[0].value("id", "");
+        spit(dir / "chats.json", json{{c, json::array({json{{"id", "imagine-3"}, {"file", "img-2.png"},
+                                                            {"prompt", "make it blue"}, {"after", after}}})}}.dump());
+        rig->say({{"", {call("srv_generate_image", {{"prompt", "make it blue"}, {"reference_file", "img-2.png"}})}},
+                  {"Edited.", {}}});
+        rig->agent->send(c, "make the fox blue", json::array(), false, false, item);
+        check(rig->wait_done(c), "edited image: the run ends");
+        const GenerateRequest r = rig->last_request();
+        const auto images = shown(r);
+        check(images.size() == 2, "edited image: with a projector, the /edit image and the edited tool image are shown");
+        if (images.size() == 2) {
+            check(images[0]->images[0].bytes == png + "-imagine", "edited image: the /edit image is shown");
+            bool placed = false;
+            for (size_t i = 1; i < r.messages.size(); ++i)
+                if (&r.messages[i] == images[0]) placed = r.messages[i - 1].role == "assistant";
+            check(placed, "edited image: the /edit image follows the answer it was kept after");
+            check(images[1]->images[0].bytes == png, "edited image: the image generate_image edited is shown");
+        }
+    }
+    {
+        // A model that reads images, but the image file is gone: nothing is added, no error.
+        vision = true;
+        const std::string c = rig->conversation("full");
+        fs::remove(dir / "chats.json");
+        fs::remove(dir / "img-1.png");
+        rig->say({{"", {call("srv_generate_image", {{"prompt", "a cat"}})}}, {"Here it is.", {}}});
+        json item;
+        rig->agent->send(c, "draw a cat", json::array(), false, false, item);
+        check(rig->wait_done(c) && shown(rig->last_request()).empty(),
+              "generated image: a missing image file adds nothing and fails nothing");
+    }
+}
+
 int main() {
     confinement_tests();
     classifier_tests();
@@ -2359,6 +2484,7 @@ int main() {
     cut_call_tests();
     prompt_tests();
     mcp_agent_tests();
+    generated_image_feedback_tests();
     if (failures) {
         std::printf("\n%d check(s) FAILED\n", failures);
         return 1;

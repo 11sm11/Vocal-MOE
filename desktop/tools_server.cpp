@@ -2735,6 +2735,8 @@ json ToolServer::webview_input(const json & req) {
     if (req.contains("clickCount") && req["clickCount"].is_number_integer()) in.click_count = req["clickCount"].get<int>();
     if (req.contains("deltaX") && req["deltaX"].is_number()) in.delta_x = req["deltaX"].get<double>();
     if (req.contains("deltaY") && req["deltaY"].is_number()) in.delta_y = req["deltaY"].get<double>();
+    if (req.contains("width") && req["width"].is_number()) in.width = req["width"].get<double>();
+    if (req.contains("height") && req["height"].is_number()) in.height = req["height"].get<double>();
     if (req.contains("text") && req["text"].is_string()) in.text = req["text"].get<std::string>();
     if (req.contains("key") && req["key"].is_string()) in.key = req["key"].get<std::string>();
     if (req.contains("code") && req["code"].is_string()) in.code = req["code"].get<std::string>();

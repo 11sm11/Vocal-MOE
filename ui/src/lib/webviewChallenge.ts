@@ -14,13 +14,15 @@ export interface WebViewChallengeState {
 export type PointerMode = 'tap' | 'scroll';
 
 export interface WebViewInputPayload {
-  type: 'mouseMoved' | 'mousePressed' | 'mouseReleased' | 'mouseWheel' | 'insertText' | 'keyDown' | 'keyUp';
+  type: 'mouseMoved' | 'mousePressed' | 'mouseReleased' | 'mouseWheel' | 'insertText' | 'keyDown' | 'keyUp' | 'resize';
   x?: number;
   y?: number;
   button?: 'left' | 'right' | 'middle' | 'none';
   clickCount?: number;
   deltaX?: number;
   deltaY?: number;
+  width?: number;
+  height?: number;
   text?: string;
   key?: string;
   code?: string;
@@ -129,6 +131,44 @@ export function scaleWheelDelta(
     deltaX: Math.round(deltaX * scale),
     deltaY: Math.round(deltaY * scale),
   };
+}
+
+// Match the streamed browser's aspect ratio to the area available in the chat.
+export function browserViewportForDisplay(
+  displayWidth: number,
+  displayHeight: number,
+): { width: number; height: number } | null {
+  if (!Number.isFinite(displayWidth) || !Number.isFinite(displayHeight) || displayWidth <= 0 || displayHeight <= 0) {
+    return null;
+  }
+  let width: number;
+  let height: number;
+  if (displayWidth >= displayHeight) {
+    width = Math.max(1280, displayWidth);
+    height = (width * displayHeight) / displayWidth;
+  } else {
+    // In portrait fullscreen, keep text readable instead of shrinking a 1280px page onto a phone.
+    height = Math.max(1280, displayHeight);
+    width = (height * displayWidth) / displayHeight;
+    if (width < 200) {
+      width = 200;
+      height = (width * displayHeight) / displayWidth;
+    }
+  }
+  const limit = Math.min(1, 2560 / width, 4096 / height);
+  return {
+    width: Math.max(200, Math.round(width * limit)),
+    height: Math.max(100, Math.round(height * limit)),
+  };
+}
+
+export function wheelEventDelta(
+  deltaX: number,
+  deltaY: number,
+  shiftKey: boolean,
+): { deltaX: number; deltaY: number } {
+  if (shiftKey && deltaX === 0) return { deltaX: deltaY, deltaY: 0 };
+  return { deltaX, deltaY };
 }
 
 const SPECIAL_KEYS: Record<string, { code: string; vk: number }> = {

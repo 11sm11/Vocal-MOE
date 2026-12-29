@@ -53,13 +53,15 @@ struct RemoteChallengeFrame {
 };
 
 struct RemoteChallengeInput {
-    std::string type; // mouseMoved, mousePressed, mouseReleased, mouseWheel, insertText, keyDown, keyUp
+    std::string type; // mouseMoved, mousePressed, mouseReleased, mouseWheel, insertText, keyDown, keyUp, resize
     double x = 0.0;
     double y = 0.0;
     std::string button = "left";
     int click_count = 1;
     double delta_x = 0.0;
     double delta_y = 0.0;
+    double width = 0.0;
+    double height = 0.0;
     std::string text;
     std::string key;
     std::string code;

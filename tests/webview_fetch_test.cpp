@@ -2,6 +2,7 @@
 #include "html_text.h"
 
 #include <cstdio>
+#include <limits>
 #include <string>
 
 using namespace bmoe::desktop::tools;
@@ -269,6 +270,44 @@ int main() {
                   params.find("\"mouseWheel\"") != std::string::npos &&
                   params.find("\"deltaY\":240") != std::string::npos,
               "mouseWheel builds Input.dispatchMouseEvent scroll payload");
+
+        for (const double dx : {-180.0, 180.0}) {
+            wheel.delta_x = dx;
+            wheel.delta_y = 0;
+            check(build_cdp_input_command(wheel, method, params, err) && method == "Input.dispatchMouseEvent" &&
+                      params.find("\"mouseWheel\"") != std::string::npos &&
+                      params.find(dx < 0 ? "\"deltaX\":-180" : "\"deltaX\":180") != std::string::npos &&
+                      params.find("\"deltaY\":0") != std::string::npos,
+                  "mouseWheel forwards horizontal scrolling in both directions");
+        }
+        wheel.delta_x = -75;
+        wheel.delta_y = 120;
+        check(build_cdp_input_command(wheel, method, params, err) &&
+                  params.find("\"deltaX\":-75") != std::string::npos &&
+                  params.find("\"deltaY\":120") != std::string::npos,
+              "mouseWheel forwards diagonal scrolling");
+        wheel.delta_x = 10001;
+        check(!build_cdp_input_command(wheel, method, params, err), "mouseWheel rejects excessive horizontal delta");
+
+        RemoteChallengeInput resize;
+        resize.type = "resize";
+        resize.width = 1600;
+        resize.height = 800;
+        check(build_cdp_input_command(resize, method, params, err) &&
+                  method == "Emulation.setDeviceMetricsOverride" &&
+                  params.find("\"width\":1600") != std::string::npos &&
+                  params.find("\"height\":800") != std::string::npos &&
+                  params.find("\"deviceScaleFactor\":1") != std::string::npos &&
+                  params.find("\"mobile\":false") != std::string::npos,
+              "resize builds CDP viewport override");
+        for (const double width : {0.0, -1.0, 199.0, 4097.0, 1280.5, std::numeric_limits<double>::infinity(),
+                                   std::numeric_limits<double>::quiet_NaN()}) {
+            resize.width = width;
+            check(!build_cdp_input_command(resize, method, params, err), "resize rejects invalid viewport width");
+        }
+        resize.width = 1280;
+        resize.height = 0;
+        check(!build_cdp_input_command(resize, method, params, err), "resize rejects invalid viewport height");
 
         RemoteChallengeInput txt;
         txt.type = "insertText";

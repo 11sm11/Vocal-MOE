@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  browserViewportForDisplay,
   displayHost,
   keyInputPayload,
   parseWebViewChallengeState,
   scaleClientPoint,
   scaleWheelDelta,
+  wheelEventDelta,
 } from './webviewChallenge';
 
 describe('webviewChallenge helpers', () => {
@@ -71,5 +73,41 @@ describe('webviewChallenge helpers', () => {
       code: 'Backspace',
       windowsVirtualKeyCode: 8,
     });
+  });
+  it('sizes the browser to fill inline, fullscreen, and portrait displays', () => {
+    expect(browserViewportForDisplay(1280, 720)).toEqual({ width: 1280, height: 720 });
+    expect(browserViewportForDisplay(800, 400)).toEqual({ width: 1280, height: 640 });
+    expect(browserViewportForDisplay(1920, 900)).toEqual({ width: 1920, height: 900 });
+    expect(browserViewportForDisplay(400, 800)).toEqual({ width: 640, height: 1280 });
+    expect(browserViewportForDisplay(0, 720)).toBeNull();
+    expect(browserViewportForDisplay(NaN, 720)).toBeNull();
+
+    for (const [w, h] of [[920, 518], [1600, 300], [390, 700], [3840, 2160]]) {
+      const size = browserViewportForDisplay(w, h)!;
+      expect(size.width).toBeGreaterThanOrEqual(200);
+      expect(size.width).toBeLessThanOrEqual(2560);
+      expect(size.height).toBeGreaterThanOrEqual(100);
+      expect(size.height).toBeLessThanOrEqual(4096);
+      expect(size.width / size.height).toBeCloseTo(w / h, 1);
+      const rect = { left: 24, top: 40, width: w, height: h };
+      const point = scaleClientPoint(24 + w / 4, 40 + h * 0.75, rect, size.width, size.height);
+      expect(point.x).toBeCloseTo(size.width / 4, 0);
+      expect(point.y).toBeCloseTo(size.height * 0.75, 0);
+    }
+  });
+
+  it('forwards horizontal and diagonal wheel scrolling in both directions', () => {
+    expect(wheelEventDelta(-40, 0, false)).toEqual({ deltaX: -40, deltaY: 0 });
+    expect(wheelEventDelta(40, 0, false)).toEqual({ deltaX: 40, deltaY: 0 });
+    expect(wheelEventDelta(-12, 30, false)).toEqual({ deltaX: -12, deltaY: 30 });
+    expect(wheelEventDelta(0, 100, false)).toEqual({ deltaX: 0, deltaY: 100 });
+    expect(wheelEventDelta(0, 100, true)).toEqual({ deltaX: 100, deltaY: 0 });
+    expect(wheelEventDelta(0, -100, true)).toEqual({ deltaX: -100, deltaY: 0 });
+    // Browsers that already convert Shift+wheel must not convert it twice.
+    expect(wheelEventDelta(60, 0, true)).toEqual({ deltaX: 60, deltaY: 0 });
+
+    const rect = { left: 0, top: 0, width: 640, height: 360 };
+    expect(scaleWheelDelta(-30, 0, rect, 1280, 720)).toEqual({ deltaX: -60, deltaY: 0 });
+    expect(scaleWheelDelta(30, -20, rect, 1280, 720)).toEqual({ deltaX: 60, deltaY: -40 });
   });
 });

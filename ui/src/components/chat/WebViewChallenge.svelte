@@ -4,12 +4,14 @@
   import { agent } from '../../stores/agent.svelte';
   import { t } from '../../lib/text';
   import {
+    browserViewportForDisplay,
     displayHost,
     inactiveChallengeState,
     keyInputPayload,
     parseWebViewChallengeState,
     scaleClientPoint,
     scaleWheelDelta,
+    wheelEventDelta,
     type PointerMode,
     type WebViewChallengeState,
     type WebViewInputPayload,
@@ -23,6 +25,8 @@
   let textDraft = $state('');
   let closing = $state(false);
   let imgEl = $state<HTMLImageElement | undefined>(undefined);
+  let stageEl = $state<HTMLDivElement | undefined>(undefined);
+  let activeSession = $derived(challenge.active ? challenge.sessionId : 0);
 
   let dragging = false;
   let activePointerId: number | null = null;
@@ -139,6 +143,34 @@
     };
   });
 
+  $effect(() => {
+    const el = stageEl;
+    if (!el || !activeSession) return;
+    let last = '';
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      const size = browserViewportForDisplay(rect.width, rect.height);
+      if (!size) return;
+      const key = size.width + 'x' + size.height;
+      if (key === last) return;
+      last = key;
+      sendInput({ type: 'resize', width: size.width, height: size.height });
+    };
+
+    update();
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(update, 150);
+    }) : undefined;
+    observer?.observe(el);
+    return () => {
+      observer?.disconnect();
+      if (timer) clearTimeout(timer);
+    };
+  });
+
   function sendInput(payload: WebViewInputPayload) {
     void api.webviewInput(payload as unknown as Record<string, unknown>).catch(() => {});
   }
@@ -215,9 +247,10 @@
     ev.preventDefault();
     const pt = pointFor(ev);
     if (!pt || !imgEl) return;
+    const delta = wheelEventDelta(ev.deltaX, ev.deltaY, ev.shiftKey);
     const scaled = scaleWheelDelta(
-      ev.deltaX,
-      ev.deltaY,
+      delta.deltaX,
+      delta.deltaY,
       imgEl.getBoundingClientRect(),
       challenge.viewportWidth,
       challenge.viewportHeight,
@@ -328,7 +361,7 @@
       </div>
     </header>
 
-    <div class="wv-stage" onwheel={onWheel}>
+    <div class="wv-stage" bind:this={stageEl} onwheel={onWheel}>
       {#if frameUrl}
         <img
           bind:this={imgEl}
@@ -428,17 +461,25 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    height: 14rem;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    max-height: min(60dvh, 520px);
+    flex-shrink: 0;
     overflow: hidden;
     user-select: none;
     -webkit-user-select: none;
   }
   .wv-card.fullscreen .wv-stage {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     height: auto;
+    aspect-ratio: auto;
+    max-height: none;
     min-height: 0;
   }
   .wv-stage img {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     object-fit: contain;

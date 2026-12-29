@@ -26,9 +26,11 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <cwchar>
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
@@ -38,9 +40,7 @@
 #include <utility>
 #include <vector>
 
-#if defined(_WIN32) && !defined(BMOE_WEBVIEW_FETCH_PORTABLE)
 #include <nlohmann/json.hpp>
-#endif
 
 namespace bmoe::desktop::tools {
 
@@ -367,6 +367,139 @@ bool needs_browser_fallback(int status, const std::string & content_type, const 
     return chars(text) < 150 && has(h, "<script");
 }
 
+std::string base64_decode(const std::string & in) {
+    static const int8_t kTable[256] = {
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,62,-1,-1,-1,63,
+        52,53,54,55,56,57,58,59,60,61,-1,-1,-1,-1,-1,-1,
+        -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,
+        15,16,17,18,19,20,21,22,23,24,25,-1,-1,-1,-1,-1,
+        -1,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,
+        41,42,43,44,45,46,47,48,49,50,51,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+        -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+    };
+    std::string out;
+    out.reserve((in.size() * 3) / 4);
+    uint32_t val = 0;
+    int valb = -8;
+    for (unsigned char c : in) {
+        if (c == '=') break;
+        const int8_t d = kTable[c];
+        if (d < 0) continue;
+        val = (val << 6) | static_cast<uint32_t>(d);
+        valb += 6;
+        if (valb >= 0) {
+            out.push_back(static_cast<char>((val >> valb) & 0xFF));
+            valb -= 8;
+        }
+    }
+    return out;
+}
+
+bool validate_remote_input(const RemoteChallengeInput & in, std::string & error) {
+    const bool is_mouse = in.type == "mouseMoved" || in.type == "mousePressed" || in.type == "mouseReleased";
+    const bool is_wheel = in.type == "mouseWheel";
+    const bool is_text = in.type == "insertText";
+    const bool is_key = in.type == "keyDown" || in.type == "keyUp";
+    if (!is_mouse && !is_wheel && !is_text && !is_key) {
+        error = "Unsupported input type.";
+        return false;
+    }
+    if (is_mouse || is_wheel) {
+        if (!std::isfinite(in.x) || !std::isfinite(in.y) || in.x < 0.0 || in.y < 0.0 || in.x > 16384.0 ||
+            in.y > 16384.0) {
+            error = "Invalid pointer coordinates.";
+            return false;
+        }
+    }
+    if (is_mouse) {
+        if (in.button != "left" && in.button != "right" && in.button != "middle" && in.button != "none") {
+            error = "Invalid mouse button.";
+            return false;
+        }
+        if (in.click_count < 0 || in.click_count > 3) {
+            error = "Invalid click count.";
+            return false;
+        }
+    }
+    if (is_wheel) {
+        if (!std::isfinite(in.delta_x) || !std::isfinite(in.delta_y) || std::fabs(in.delta_x) > 10000.0 ||
+            std::fabs(in.delta_y) > 10000.0) {
+            error = "Invalid scroll delta.";
+            return false;
+        }
+    }
+    if (is_text) {
+        if (in.text.empty() || in.text.size() > 4096) {
+            error = "Invalid text input length.";
+            return false;
+        }
+    }
+    if (is_key) {
+        if (in.key.empty() || in.key.size() > 64) {
+            error = "Invalid key name.";
+            return false;
+        }
+        if (in.windows_virtual_key_code < 0 || in.windows_virtual_key_code > 255) {
+            error = "Invalid virtual key code.";
+            return false;
+        }
+    }
+    return true;
+}
+
+bool build_cdp_input_command(const RemoteChallengeInput & in, std::string & method, std::string & params_json,
+                             std::string & error) {
+    if (!validate_remote_input(in, error)) return false;
+    nlohmann::json params = nlohmann::json::object();
+    if (in.type == "mouseMoved" || in.type == "mousePressed" || in.type == "mouseReleased") {
+        method = "Input.dispatchMouseEvent";
+        params["type"] = in.type;
+        params["x"] = in.x;
+        params["y"] = in.y;
+        params["button"] = in.button;
+        params["clickCount"] = in.type == "mouseMoved" ? 0 : in.click_count;
+        if (in.type == "mouseMoved" && in.button == "left") {
+            params["buttons"] = 1;
+        } else if (in.type == "mousePressed" && in.button == "left") {
+            params["buttons"] = 1;
+        }
+    } else if (in.type == "mouseWheel") {
+        method = "Input.dispatchMouseEvent";
+        params["type"] = "mouseWheel";
+        params["x"] = in.x;
+        params["y"] = in.y;
+        params["deltaX"] = in.delta_x;
+        params["deltaY"] = in.delta_y;
+    } else if (in.type == "insertText") {
+        method = "Input.insertText";
+        params["text"] = in.text;
+    } else {
+        method = "Input.dispatchKeyEvent";
+        params["type"] = in.type;
+        params["key"] = in.key;
+        if (!in.code.empty()) params["code"] = in.code;
+        if (in.windows_virtual_key_code > 0) {
+            params["windowsVirtualKeyCode"] = in.windows_virtual_key_code;
+            params["nativeVirtualKeyCode"] = in.windows_virtual_key_code;
+        }
+        if (in.type == "keyDown" && in.key == "Enter") {
+            params["text"] = "\r";
+            params["unmodifiedText"] = "\r";
+        }
+    }
+    params_json = params.dump();
+    return true;
+}
+
 #if defined(_WIN32) && !defined(BMOE_WEBVIEW_FETCH_PORTABLE)
 
 namespace {
@@ -506,11 +639,24 @@ struct WebViewFetcher::Impl {
     std::condition_variable cv;
     std::thread worker;
     HWND wake = nullptr;
+    enum class JobKind { None, Fetch, OpenLive, ReadLive };
     bool started = false, pending = false, done = false, quitting = false;
     std::atomic<bool> cancelled{false};
+    JobKind request_kind = JobKind::None;
     std::string request_url;
     int request_status = 0;
+    bool request_want_png = false;
     BrowserPage result;
+    std::string result_png;
+
+    // Remote challenge state shared between HTTP worker threads and the STA thread.
+    mutable std::mutex remote_m;
+    mutable std::condition_variable remote_cv;
+    RemoteChallengeState rstate;
+    RemoteChallengeFrame rframe;
+    std::deque<RemoteChallengeInput> pending_inputs;
+    bool remote_close_requested = false;
+    uint64_t next_session_id = 1;
 
     // Everything below belongs to the STA thread.
     HWND hwnd = nullptr;
@@ -518,8 +664,11 @@ struct WebViewFetcher::Impl {
     Com<ICoreWebView2Environment> env;
     Com<ICoreWebView2Controller> controller;
     Com<ICoreWebView2> view;
+    Com<ICoreWebView2DevToolsProtocolEventReceiver> screencast_receiver;
+    EventRegistrationToken screencast_token{};
+    bool screencast_attached = false;
     std::shared_ptr<bool> alive;
-    bool active = false, blanking = false, completed = false, nav_success = false;
+    bool active = false, live_browse = false, blanking = false, completed = false, nav_success = false;
     bool blocked = false, closed_by_user = false, crashed = false, blank_done = false;
     UINT64 nav_id = 0;
     int status = 0;
@@ -616,7 +765,197 @@ struct WebViewFetcher::Impl {
         }
     }
 
+    void cdp_call(const std::string & method, const std::string & params_json,
+                  std::function<void(HRESULT, const std::string &)> on_done = nullptr) {
+        if (!view || crashed) return;
+        const std::shared_ptr<bool> life = alive;
+        Com<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler> cb;
+        callback(cb, [life, on_done = std::move(on_done)](HRESULT hr, LPCWSTR json_out) -> HRESULT {
+            if (life && *life && on_done) {
+                on_done(hr, narrow(json_out));
+            }
+            return S_OK;
+        });
+        const std::wstring wmethod = wide(method);
+        const std::wstring wparams = wide(params_json);
+        view->CallDevToolsProtocolMethod(wmethod.c_str(), wparams.c_str(), cb.get());
+    }
+
+    void current_viewport(int & width, int & height) const {
+        width = 1024;
+        height = 768;
+        if (hwnd) {
+            RECT r{};
+            if (GetClientRect(hwnd, &r)) {
+                const int w = static_cast<int>(r.right - r.left);
+                const int h = static_cast<int>(r.bottom - r.top);
+                if (w > 0 && h > 0) {
+                    width = w;
+                    height = h;
+                }
+            }
+        }
+    }
+
+    void store_remote_frame(const std::string & b64_jpeg, int width, int height) {
+        if (b64_jpeg.empty()) return;
+        std::string decoded = base64_decode(b64_jpeg);
+        if (decoded.empty()) return;
+        {
+            std::lock_guard<std::mutex> lk(remote_m);
+            if (!rstate.active) return;
+            if (width > 0 && height > 0) {
+                rstate.viewport_width = width;
+                rstate.viewport_height = height;
+            }
+            ++rstate.frame_seq;
+            rframe.ok = true;
+            rframe.active = true;
+            rframe.session_id = rstate.session_id;
+            rframe.seq = rstate.frame_seq;
+            rframe.width = rstate.viewport_width;
+            rframe.height = rstate.viewport_height;
+            rframe.content_type = "image/jpeg";
+            rframe.bytes = std::move(decoded);
+        }
+        remote_cv.notify_all();
+    }
+
+    void request_capture_screenshot() {
+        cdp_call("Page.captureScreenshot", R"({"format":"jpeg","quality":70})",
+                 [this](HRESULT hr, const std::string & json_out) {
+                     if (FAILED(hr) || json_out.empty()) return;
+                     const auto j = nlohmann::json::parse(json_out, nullptr, false);
+                     if (!j.is_object() || !j.contains("data") || !j["data"].is_string()) return;
+                     int vw = 0, vh = 0;
+                     current_viewport(vw, vh);
+                     store_remote_frame(j["data"].get<std::string>(), vw, vh);
+                 });
+    }
+
+    void start_remote_session(const std::string & url, const std::string & title, const std::string & reason) {
+        int vw = 1024, vh = 768;
+        current_viewport(vw, vh);
+        {
+            std::lock_guard<std::mutex> lk(remote_m);
+            rstate = RemoteChallengeState{};
+            rstate.active = true;
+            rstate.session_id = next_session_id++;
+            rstate.url = url;
+            rstate.title = title;
+            rstate.reason = reason;
+            rstate.viewport_width = vw;
+            rstate.viewport_height = vh;
+            rstate.frame_seq = 0;
+            rframe = RemoteChallengeFrame{};
+            pending_inputs.clear();
+            remote_close_requested = false;
+        }
+        remote_cv.notify_all();
+
+        if (!view || crashed) return;
+        if (!screencast_receiver) {
+            view->GetDevToolsProtocolEventReceiver(L"Page.screencastFrame", screencast_receiver.put());
+        }
+        if (screencast_receiver && !screencast_attached) {
+            const std::shared_ptr<bool> life = alive;
+            Com<ICoreWebView2DevToolsProtocolEventReceivedEventHandler> handler;
+            callback(handler,
+                     [this, life](ICoreWebView2 *, ICoreWebView2DevToolsProtocolEventReceivedEventArgs * args) -> HRESULT {
+                         if (!life || !*life || !args) return S_OK;
+                         const std::string payload = com_string(
+                             args, &ICoreWebView2DevToolsProtocolEventReceivedEventArgs::get_ParameterObjectAsJson);
+                         const auto j = nlohmann::json::parse(payload, nullptr, false);
+                         if (!j.is_object()) return S_OK;
+                         if (j.contains("sessionId") && j["sessionId"].is_number_integer()) {
+                             const long long sid = j["sessionId"].get<long long>();
+                             cdp_call("Page.screencastFrameAck", nlohmann::json{{"sessionId", sid}}.dump());
+                         }
+                         if (j.contains("data") && j["data"].is_string()) {
+                             int fw = 0, fh = 0;
+                             if (j.contains("metadata") && j["metadata"].is_object()) {
+                                 const auto & md = j["metadata"];
+                                 if (md.contains("deviceWidth") && md["deviceWidth"].is_number())
+                                     fw = static_cast<int>(md["deviceWidth"].get<double>());
+                                 if (md.contains("deviceHeight") && md["deviceHeight"].is_number())
+                                     fh = static_cast<int>(md["deviceHeight"].get<double>());
+                             }
+                             if (fw <= 0 || fh <= 0) current_viewport(fw, fh);
+                             store_remote_frame(j["data"].get<std::string>(), fw, fh);
+                         }
+                         return S_OK;
+                     });
+            if (SUCCEEDED(screencast_receiver->add_DevToolsProtocolEventReceived(handler.get(), &screencast_token))) {
+                screencast_attached = true;
+            }
+        }
+        nlohmann::json sc_params{
+            {"format", "jpeg"},
+            {"quality", 70},
+            {"maxWidth", vw},
+            {"maxHeight", vh},
+            {"everyNthFrame", 1},
+        };
+        cdp_call("Page.startScreencast", sc_params.dump());
+        request_capture_screenshot();
+    }
+
+    void update_remote_metadata(const std::string & url, const std::string & title) {
+        int vw = 1024, vh = 768;
+        current_viewport(vw, vh);
+        std::lock_guard<std::mutex> lk(remote_m);
+        if (!rstate.active) return;
+        if (!url.empty()) rstate.url = url;
+        rstate.title = title;
+        rstate.viewport_width = vw;
+        rstate.viewport_height = vh;
+    }
+
+    void process_remote_requests() {
+        std::deque<RemoteChallengeInput> batch;
+        bool close_now = false;
+        {
+            std::lock_guard<std::mutex> lk(remote_m);
+            if (!pending_inputs.empty()) batch.swap(pending_inputs);
+            if (remote_close_requested) {
+                close_now = true;
+                remote_close_requested = false;
+            }
+        }
+        if (close_now) {
+            if (hwnd) ShowWindow(hwnd, SW_HIDE);
+            if (active) closed_by_user = true;
+            return;
+        }
+        for (const auto & ev : batch) {
+            std::string method, params, err;
+            if (build_cdp_input_command(ev, method, params, err)) {
+                cdp_call(method, params);
+            }
+        }
+    }
+
+    void stop_remote_session() {
+        if (view && !crashed) {
+            cdp_call("Page.stopScreencast", "{}");
+        }
+        if (screencast_receiver && screencast_attached) {
+            screencast_receiver->remove_DevToolsProtocolEventReceived(screencast_token);
+            screencast_attached = false;
+        }
+        {
+            std::lock_guard<std::mutex> lk(remote_m);
+            rstate = RemoteChallengeState{};
+            rframe = RemoteChallengeFrame{};
+            pending_inputs.clear();
+            remote_close_requested = false;
+        }
+        remote_cv.notify_all();
+    }
+
     void close_browser() {
+        stop_remote_session();
+        screencast_receiver.reset();
         if (alive) *alive = false;
         alive.reset();
         if (hwnd) ShowWindow(hwnd, SW_HIDE);
@@ -922,6 +1261,7 @@ struct WebViewFetcher::Impl {
     void clear_page() {
         if (hwnd) ShowWindow(hwnd, SW_HIDE);
         active = false;
+        live_browse = false;
         if (!view) return;
         if (crashed) {
             close_browser();
@@ -941,8 +1281,129 @@ struct WebViewFetcher::Impl {
         if (!blank_done || crashed) close_browser();
     }
 
+    std::string capture_png_sync(Clock::time_point deadline) {
+        if (!view || crashed) return {};
+        struct State {
+            bool done = false;
+            std::string png;
+        };
+        auto st = std::make_shared<State>();
+        cdp_call("Page.captureScreenshot", R"({"format":"png"})", [st](HRESULT hr, const std::string & json_out) {
+            st->done = true;
+            if (FAILED(hr) || json_out.empty()) return;
+            const auto j = nlohmann::json::parse(json_out, nullptr, false);
+            if (j.is_object() && j.contains("data") && j["data"].is_string()) {
+                st->png = base64_decode(j["data"].get<std::string>());
+            }
+        });
+        while (!st->done && !cancelled && !crashed && Clock::now() < deadline) pump(30ms);
+        return st->png;
+    }
+
+    BrowserPage run_open_live(const std::string & url) {
+        BrowserPage out;
+        if (cancelled) {
+            out.error = "Browser session was cancelled.";
+            return out;
+        }
+        dns.clear();
+        blocked = false;
+        blocked_url.clear();
+        blocked_reason.clear();
+        if (!allowed(url)) {
+            block(url);
+            out.error = blocked_error();
+            out.final_error = true;
+            return out;
+        }
+        const auto deadline = Clock::now() + 20s;
+        if (!initialize(deadline, out.error)) return out;
+
+        live_browse = true;
+        active = true;
+        blanking = false;
+        completed = false;
+        nav_success = false;
+        blocked = false;
+        closed_by_user = false;
+        nav_id = 0;
+        status = 0;
+        nav_url = url;
+
+        const std::wstring target = wide(url);
+        if (FAILED(view->Navigate(target.c_str()))) {
+            out.error = "WebView2 could not open the page.";
+            stop_remote_session();
+            clear_page();
+            return out;
+        }
+        const auto nav_end = Clock::now() + 12s;
+        while (!completed && !blocked && !crashed && !cancelled && !closed_by_user && Clock::now() < nav_end) {
+            pump(50ms);
+        }
+        if (blocked) {
+            out.error = blocked_error();
+            out.final_error = true;
+            stop_remote_session();
+            clear_page();
+            return out;
+        }
+        if (crashed || cancelled) {
+            out.error = cancelled ? "Browser session was cancelled." : "The WebView2 browser stopped unexpectedly.";
+            stop_remote_session();
+            clear_page();
+            return out;
+        }
+        Snapshot snap = completed ? snapshot(Clock::now() + 3s) : Snapshot{};
+        const std::string cur_url = snap.valid && !snap.url.empty() ? snap.url : nav_url;
+        const std::string cur_title = snap.valid ? snap.title : std::string();
+        SetWindowTextW(hwnd, L"Vocal MOE — Interactive browser (close when done)");
+        resize();
+        controller->put_IsVisible(TRUE);
+        ShowWindow(hwnd, SW_SHOWNORMAL);
+        start_remote_session(cur_url, cur_title, "browse");
+        out.ok = true;
+        out.url = cur_url;
+        out.title = cur_title;
+        return out;
+    }
+
+    BrowserPage run_read_live(bool want_png, std::string & out_png) {
+        BrowserPage out;
+        out_png.clear();
+        if (!live_browse || !view || crashed) {
+            out.error = "No live browser session is open. Call browser_open first.";
+            return out;
+        }
+        Snapshot snap = snapshot(Clock::now() + 4s);
+        if (!snap.valid) {
+            out.error = "Could not read the current browser page (it may still be loading).";
+            return out;
+        }
+        if (!allowed(snap.url)) {
+            block(snap.url);
+            out.error = blocked_error();
+            out.final_error = true;
+            return out;
+        }
+        update_remote_metadata(snap.url, snap.title);
+        if (want_png) {
+            out_png = capture_png_sync(Clock::now() + 2s);
+        }
+        out.ok = true;
+        out.url = snap.url;
+        out.title = snap.title;
+        out.html = std::move(snap.html);
+        out.text = std::move(snap.text);
+        return out;
+    }
+
     BrowserPage run(const std::string & url, int initial) {
         BrowserPage out;
+        if (live_browse) {
+            stop_remote_session();
+            clear_page();
+        }
         if (cancelled) {
             out.error = "Web fetch was cancelled.";
             out.final_error = true;
@@ -1002,12 +1463,16 @@ struct WebViewFetcher::Impl {
                 pump(50ms);
             }
 
-            if (!blocked && !crashed && !cancelled && snap.valid && wall(snap, initial) != BrowserWall::None) {
+            const BrowserWall detected_wall =
+                (!blocked && !crashed && !cancelled && snap.valid) ? wall(snap, initial) : BrowserWall::None;
+            if (detected_wall != BrowserWall::None) {
                 interactive = true;
                 show();
+                start_remote_session(snap.url, snap.title, detected_wall == BrowserWall::Login ? "login" : "challenge");
                 const auto end = Clock::now() + 120s;
                 next = Clock::now() + 1s;
                 while (!blocked && !crashed && !cancelled) {
+                    process_remote_requests();
                     if (closed_by_user) {
                         user_closed = true;
                         break;
@@ -1018,16 +1483,25 @@ struct WebViewFetcher::Impl {
                     }
                     if (Clock::now() >= next) {
                         next = Clock::now() + 1s;
+                        bool need_first_frame = false;
+                        {
+                            std::lock_guard<std::mutex> lk(remote_m);
+                            need_first_frame = rstate.active && rstate.frame_seq == 0;
+                        }
+                        if (need_first_frame) request_capture_screenshot();
                         if (completed) {
                             Snapshot s = snapshot(end);
                             if (s.valid) {
                                 snap = std::move(s);
+                                update_remote_metadata(snap.url, snap.title);
                                 if (snap.ready == "complete" && wall(snap, initial) == BrowserWall::None &&
                                     !trim_empty(snap.text)) {
                                     const auto render_end = Clock::now() + 1s;
                                     while (Clock::now() < render_end && !blocked && !crashed && !cancelled &&
-                                           !closed_by_user)
+                                           !closed_by_user) {
+                                        process_remote_requests();
                                         pump(50ms);
+                                    }
                                     if (closed_by_user) {
                                         user_closed = true;
                                         break;
@@ -1048,6 +1522,7 @@ struct WebViewFetcher::Impl {
                     }
                     pump(50ms);
                 }
+                stop_remote_session();
             }
 
             if (!blocked && !crashed && !cancelled && !interaction_timeout) {
@@ -1125,46 +1600,84 @@ struct WebViewFetcher::Impl {
         cv.notify_all();
 
         if (hwnd) {
+            auto next_live_meta = Clock::now();
             for (;;) {
+                JobKind kind = JobKind::None;
                 std::string url;
                 int initial = 0;
-                bool job = false;
+                bool want_png = false;
                 {
                     std::lock_guard<std::mutex> lk(m);
                     if (quitting) break;
                     if (pending) {
                         pending = false;
-                        job = true;
+                        kind = request_kind;
                         url = request_url;
                         initial = request_status;
+                        want_png = request_want_png;
                     }
                 }
-                if (job) {
+                if (kind != JobKind::None) {
                     BrowserPage p;
+                    std::string png;
                     try {
-                        p = run(url, initial);
+                        if (kind == JobKind::Fetch) {
+                            p = run(url, initial);
+                        } else if (kind == JobKind::OpenLive) {
+                            p = run_open_live(url);
+                            next_live_meta = Clock::now() + 1s;
+                        } else if (kind == JobKind::ReadLive) {
+                            p = run_read_live(want_png, png);
+                        }
                     } catch (const std::exception & e) {
                         p = BrowserPage{};
                         p.error = std::string("WebView2: ") + e.what();
                         close_browser();
                         active = false;
+                        live_browse = false;
                         blanking = false;
                     } catch (...) {
                         p = BrowserPage{};
                         p.error = "WebView2 failed.";
                         close_browser();
                         active = false;
+                        live_browse = false;
                         blanking = false;
                     }
                     {
                         std::lock_guard<std::mutex> lk(m);
                         result = std::move(p);
+                        result_png = std::move(png);
                         done = true;
                     }
                     cv.notify_all();
                     continue;
                 }
-                pump(1000ms);
+                if (live_browse) {
+                    process_remote_requests();
+                    if (closed_by_user || crashed || cancelled || blocked) {
+                        stop_remote_session();
+                        clear_page();
+                    } else if (Clock::now() >= next_live_meta) {
+                        next_live_meta = Clock::now() + 1500ms;
+                        bool need_frame = false;
+                        {
+                            std::lock_guard<std::mutex> lk(remote_m);
+                            need_frame = rstate.active && rstate.frame_seq == 0;
+                        }
+                        if (need_frame) request_capture_screenshot();
+                        if (view && !crashed) {
+                            const std::string cur = com_string(view.get(), &ICoreWebView2::get_Source);
+                            if (!cur.empty() && browser_url_allowed(cur)) {
+                                std::lock_guard<std::mutex> lk(remote_m);
+                                if (rstate.active) rstate.url = cur;
+                            }
+                        }
+                    }
+                    pump(50ms);
+                } else {
+                    pump(1000ms);
+                }
             }
         }
 
@@ -1227,12 +1740,78 @@ BrowserPage WebViewFetcher::fetch(const std::string & url, int initial_status) {
         fail.error = "WebView2 is not available.";
         return fail;
     }
+    d.request_kind = Impl::JobKind::Fetch;
     d.request_url = url;
     d.request_status = initial_status;
+    d.request_want_png = false;
     d.done = false;
     d.pending = true;
     d.notify();
     d.cv.wait(lk, [&] { return d.done; });
+    return std::move(d.result);
+}
+
+BrowserPage WebViewFetcher::open_live(const std::string & url) {
+    Impl & d = *impl_;
+    BrowserPage fail;
+    std::unique_lock<std::timed_mutex> serial(d.fetch_m, std::defer_lock);
+    const auto queue_end = Clock::now() + 15s;
+    while (!serial.try_lock_for(100ms)) {
+        if (d.cancelled || Clock::now() >= queue_end) {
+            fail.error = d.cancelled ? "Browser session was cancelled." : "The WebView2 browser is busy with another page.";
+            return fail;
+        }
+    }
+    if (!d.worker.joinable()) {
+        {
+            std::lock_guard<std::mutex> lk(d.m);
+            d.started = false;
+            d.quitting = false;
+        }
+        d.worker = std::thread([&d] { d.thread_main(); });
+        std::unique_lock<std::mutex> lk(d.m);
+        d.cv.wait(lk, [&] { return d.started; });
+    }
+    std::unique_lock<std::mutex> lk(d.m);
+    if (!d.wake) {
+        lk.unlock();
+        d.worker.join();
+        fail.error = "WebView2 is not available.";
+        return fail;
+    }
+    d.request_kind = Impl::JobKind::OpenLive;
+    d.request_url = url;
+    d.request_status = 0;
+    d.request_want_png = false;
+    d.done = false;
+    d.pending = true;
+    d.notify();
+    d.cv.wait(lk, [&] { return d.done; });
+    return std::move(d.result);
+}
+
+BrowserPage WebViewFetcher::read_live(std::string * out_screenshot_png) {
+    Impl & d = *impl_;
+    BrowserPage fail;
+    std::unique_lock<std::timed_mutex> serial(d.fetch_m, std::defer_lock);
+    if (!serial.try_lock_for(5s)) {
+        fail.error = "The WebView2 browser is busy right now.";
+        return fail;
+    }
+    std::unique_lock<std::mutex> lk(d.m);
+    if (!d.wake) {
+        fail.error = "No live browser session is open. Call browser_open first.";
+        return fail;
+    }
+    d.request_kind = Impl::JobKind::ReadLive;
+    d.request_url.clear();
+    d.request_status = 0;
+    d.request_want_png = out_screenshot_png != nullptr;
+    d.done = false;
+    d.pending = true;
+    d.notify();
+    d.cv.wait(lk, [&] { return d.done; });
+    if (out_screenshot_png) *out_screenshot_png = std::move(d.result_png);
     return std::move(d.result);
 }
 
@@ -1258,6 +1837,82 @@ void WebViewFetcher::shutdown() {
     }
 }
 
+RemoteChallengeState WebViewFetcher::remote_state() const {
+    const Impl & d = *impl_;
+    std::lock_guard<std::mutex> lk(d.remote_m);
+    return d.rstate;
+}
+
+RemoteChallengeFrame WebViewFetcher::remote_frame(uint64_t after_seq, int wait_ms) const {
+    const Impl & d = *impl_;
+    const int clamped_wait = std::clamp(wait_ms, 0, 3000);
+    std::unique_lock<std::mutex> lk(d.remote_m);
+    if (!d.rstate.active) {
+        RemoteChallengeFrame out;
+        out.active = false;
+        return out;
+    }
+    if (after_seq > 0 && d.rstate.frame_seq <= after_seq && clamped_wait > 0) {
+        d.remote_cv.wait_for(lk, std::chrono::milliseconds(clamped_wait),
+                             [&] { return !d.rstate.active || d.rstate.frame_seq > after_seq; });
+    }
+    if (!d.rstate.active) {
+        RemoteChallengeFrame out;
+        out.active = false;
+        return out;
+    }
+    if (!d.rframe.ok || (after_seq > 0 && d.rframe.seq <= after_seq)) {
+        RemoteChallengeFrame out;
+        out.active = true;
+        out.session_id = d.rstate.session_id;
+        out.seq = d.rstate.frame_seq;
+        out.width = d.rstate.viewport_width;
+        out.height = d.rstate.viewport_height;
+        return out;
+    }
+    return d.rframe;
+}
+
+bool WebViewFetcher::remote_input(const RemoteChallengeInput & input, std::string & error) {
+    std::string method, params;
+    if (!build_cdp_input_command(input, method, params, error)) return false;
+    Impl & d = *impl_;
+    {
+        std::lock_guard<std::mutex> lk(d.remote_m);
+        if (!d.rstate.active) {
+            error = "No WebView2 challenge is currently active.";
+            return false;
+        }
+        if (d.pending_inputs.size() >= 64) {
+            d.pending_inputs.pop_front();
+        }
+        d.pending_inputs.push_back(input);
+    }
+    {
+        std::lock_guard<std::mutex> lk(d.m);
+        d.notify();
+    }
+    return true;
+}
+
+bool WebViewFetcher::remote_close(std::string & error) {
+    (void) error;
+    Impl & d = *impl_;
+    bool was_active = false;
+    {
+        std::lock_guard<std::mutex> lk(d.remote_m);
+        was_active = d.rstate.active;
+        if (was_active) {
+            d.remote_close_requested = true;
+        }
+    }
+    if (was_active) {
+        std::lock_guard<std::mutex> lk(d.m);
+        d.notify();
+    }
+    return was_active;
+}
+
 #else
 
 struct WebViewFetcher::Impl {
@@ -1272,9 +1927,29 @@ BrowserPage WebViewFetcher::fetch(const std::string &, int) {
     p.error = "WebView2 is not available on this platform.";
     return p;
 }
+BrowserPage WebViewFetcher::open_live(const std::string &) {
+    BrowserPage p;
+    p.error = "WebView2 is not available on this platform.";
+    return p;
+}
+BrowserPage WebViewFetcher::read_live(std::string *) {
+    BrowserPage p;
+    p.error = "WebView2 is not available on this platform.";
+    return p;
+}
 void WebViewFetcher::resume() {}
 void WebViewFetcher::cancel() {}
 void WebViewFetcher::shutdown() {}
+
+RemoteChallengeState WebViewFetcher::remote_state() const { return RemoteChallengeState{}; }
+RemoteChallengeFrame WebViewFetcher::remote_frame(uint64_t, int) const { return RemoteChallengeFrame{}; }
+bool WebViewFetcher::remote_input(const RemoteChallengeInput & input, std::string & error) {
+    std::string method, params;
+    if (!build_cdp_input_command(input, method, params, error)) return false;
+    error = "No WebView2 challenge is currently active.";
+    return false;
+}
+bool WebViewFetcher::remote_close(std::string &) { return false; }
 
 #endif
 

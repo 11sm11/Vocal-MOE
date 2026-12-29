@@ -846,7 +846,8 @@ void remember_tools_endpoint(const std::string & mcp_config_path) {
 
 // Passes one call to the tool server. False when it could not be reached or did not answer.
 bool tools_forward(const ToolsEndpoint & e, const char * method, const char * path, const std::string & body,
-                   int & status, std::string & answer) {
+                   int & status, std::string & answer, std::string * content_type = nullptr,
+                   httplib::Headers * out_headers = nullptr) {
     httplib::Client cli(e.origin);
     cli.set_connection_timeout(2, 0);
     cli.set_read_timeout(30, 0);
@@ -857,6 +858,11 @@ bool tools_forward(const ToolsEndpoint & e, const char * method, const char * pa
     if (!res) return false;
     status = res->status;
     answer = res->body;
+    if (content_type) {
+        const auto ct = res->headers.find("Content-Type");
+        *content_type = ct != res->headers.end() ? ct->second : std::string("application/octet-stream");
+    }
+    if (out_headers) *out_headers = res->headers;
     return true;
 }
 
@@ -917,6 +923,64 @@ void register_tools_routes(httplib::Server & svr, const AgentRouteDeps & d) {
         if (!d.reload_mcp) return send_error(res, 404, "this server has no MCP reload", "no_mcp");
         send_json(res, d.reload_mcp());
     });
+    // Remote interactive WebView2 challenge clearing: live screencast, pointer/keyboard input, close.
+    svr.Get("/api/tools/webview/state", [&d](const httplib::Request &, httplib::Response & res) {
+        ToolsEndpoint e;
+        int status = 0;
+        std::string answer;
+        res.set_header("Cache-Control", "no-store");
+        if (!tools_endpoint(d.mcp_config_path, e) || !tools_forward(e, "GET", "/manage/webview/state", "", status, answer) ||
+            status != 200) {
+            send_json(res, json{{"active", false}});
+            return;
+        }
+        res.status = status;
+        res.set_content(answer, "application/json");
+    });
+    svr.Get("/api/tools/webview/frame", [&d](const httplib::Request & req, httplib::Response & res) {
+        ToolsEndpoint e;
+        res.set_header("Cache-Control", "no-store");
+        if (!tools_endpoint(d.mcp_config_path, e)) {
+            res.status = 404;
+            send_json(res, json{{"active", false}});
+            return;
+        }
+        std::string path = "/manage/webview/frame";
+        std::string qs;
+        if (req.has_param("after")) {
+            try {
+                const uint64_t after = std::stoull(req.get_param_value("after"));
+                qs += "after=" + std::to_string(after);
+            } catch (...) {
+            }
+        }
+        if (req.has_param("wait")) {
+            try {
+                const int wait = std::clamp(std::stoi(req.get_param_value("wait")), 0, 3000);
+                if (!qs.empty()) qs += "&";
+                qs += "wait=" + std::to_string(wait);
+            } catch (...) {
+            }
+        }
+        if (!qs.empty()) path += "?" + qs;
+        int status = 0;
+        std::string answer;
+        std::string content_type;
+        httplib::Headers out_headers;
+        if (!tools_forward(e, "GET", path.c_str(), "", status, answer, &content_type, &out_headers)) {
+            return send_error(res, 502, "the app's tool server did not answer", "tools_unreachable");
+        }
+        res.status = status;
+        for (const char * h : {"X-WebView-Seq", "X-WebView-Session", "X-WebView-Width", "X-WebView-Height"}) {
+            const auto it = out_headers.find(h);
+            if (it != out_headers.end()) res.set_header(h, it->second);
+        }
+        if (status != 204) {
+            res.set_content(answer, content_type);
+        }
+    });
+    svr.Post("/api/tools/webview/input", forward("/manage/webview/input"));
+    svr.Post("/api/tools/webview/close", forward("/manage/webview/close"));
 }
 
 // Images the Windows app's local image generation saved (desktop/image_gen.h), in

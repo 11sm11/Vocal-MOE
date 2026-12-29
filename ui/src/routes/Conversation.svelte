@@ -6,6 +6,7 @@
   import MachineStrip from '../components/machine/MachineStrip.svelte';
   import Icon from '../components/Icon.svelte';
   import Composer from '../components/chat/Composer.svelte';
+  import WebViewChallenge from '../components/chat/WebViewChallenge.svelte';
   import MessageItem from '../components/chat/MessageItem.svelte';
   import GeneratedImage from '../components/chat/GeneratedImage.svelte';
   import { chatImagesAvailable } from '../lib/imageGen';
@@ -217,6 +218,7 @@
           {/if}
         </div>
       {/if}
+      <WebViewChallenge />
       <Composer />
     </div>
   </div>

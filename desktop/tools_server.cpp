@@ -1499,7 +1499,7 @@ CustomTool parse_custom(json o, const std::string & source) {
     static const std::regex name_re("^[a-z][a-z0-9_]{2,39}$");
     static const std::regex host_re("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$");
     static const std::set<std::string> reserved = {
-        "web_search", "web_fetch", "device_info", "get_location", "calendar_events", "read_clipboard",
+        "web_search", "web_fetch", "browser_open", "browser_read", "device_info", "get_location", "calendar_events", "read_clipboard",
         "tool_catalog", "create_tool", "install_tool",
         "read_file", "file_glob_search", "grep_search", "get_info", "write_file", "edit_file", "exec_shell_command", "use_skill"};
     if (!o.is_object()) throw Invalid("the definition is not a JSON object");
@@ -1932,6 +1932,16 @@ struct ToolServer::Impl {
                                {{"url", prop("string", "The page's http or https URL")},
                                 {"max_chars", prop("integer", "Most characters to return, 500 to 10000 (default 6000)")}},
                                {"url"}));
+            out.push_back(tool(
+                "browser_open",
+                "Open or navigate the live interactive browser window to a URL so the user can view it, click links, and scroll in chat. Stays open across turns until closed. Call browser_read whenever the user asks you to look at, see, or read the current browser page.",
+                {{"url", prop("string", "The page's http or https URL")}},
+                {"url"}));
+            out.push_back(tool(
+                "browser_read",
+                "Read the currently open interactive browser page (URL, title, readable text, and a screenshot when vision is enabled). Call this whenever the user says look, see this, read this, or taps Look.",
+                {{"max_chars", prop("integer", "Most characters of page text to return, 500 to 10000 (default 6000)")}},
+                {}));
         }
         if (prefs.device)
             out.push_back(tool("device_info",
@@ -2133,6 +2143,46 @@ struct ToolServer::Impl {
 #else
                 return web_fetch(str_arg(args, "url"), int_arg(args, "max_chars", 6000));
 #endif
+            }
+            if (name == "browser_open") {
+                if (!browser) return {false, "Error: interactive browser is not available on this platform."};
+                std::string url = trim(str_arg(args, "url"));
+                if (!url.empty() && url.find("://") == std::string::npos) url = "https://" + url;
+                const BrowserPage p = browser->open_live(url);
+                if (!p.ok) return {false, "Error: " + p.error};
+                std::string msg = "Opened interactive browser at " + p.url;
+                if (!p.title.empty()) msg += " (" + p.title + ")";
+                msg += ". The user can now click links and scroll in chat; call browser_read when they ask you to look or read the page.";
+                return {true, msg};
+            }
+            if (name == "browser_read") {
+                if (!browser) return {false, "Error: interactive browser is not available on this platform."};
+                std::string png;
+                const BrowserPage p = browser->read_live(&png);
+                if (!p.ok) return {false, "Error: " + p.error};
+                const size_t n = (size_t) std::max(500, std::min(10'000, int_arg(args, "max_chars", 6000)));
+                std::string text = !p.text.empty() ? trim(p.text) : html_to_text(p.html).body;
+                if (text.size() > n) text = text.substr(0, n) + "\n...(truncated)";
+                std::string out = "URL: " + p.url + "\n";
+                if (!p.title.empty()) out += "Title: " + p.title + "\n";
+                out += "\n" + (text.empty() ? std::string("(no readable text on page)") : text);
+                if (!png.empty() && !data_dir.empty()) {
+                    std::error_code ec;
+                    const fs::path img_dir = fs::u8path(data_dir) / "generated_images";
+                    fs::create_directories(img_dir, ec);
+                    if (!ec) {
+                        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                            std::chrono::system_clock::now().time_since_epoch())
+                                            .count();
+                        const std::string fname = "browser-" + std::to_string(ms) + ".png";
+                        std::ofstream f(img_dir / fname, std::ios::binary);
+                        if (f) {
+                            f.write(png.data(), static_cast<std::streamsize>(png.size()));
+                            if (f.good()) out += "\n[[vocalmoe-image:" + fname + "]]";
+                        }
+                    }
+                }
+                return {true, out};
             }
             if (name == "device_info") return device_info();
             if (name == "get_location") return get_location();
@@ -2367,6 +2417,63 @@ bool ToolServer::start() {
         if (!manage_ok(req, res)) return;
         res.set_content(owner->mcp_restore().dump(), "application/json");
     });
+    d.svr.Get("/manage/webview/state", [owner, manage_ok](const httplib::Request & req, httplib::Response & res) {
+        if (!manage_ok(req, res)) return;
+        res.set_header("Cache-Control", "no-store");
+        res.set_content(owner->webview_state().dump(), "application/json");
+    });
+    d.svr.Get("/manage/webview/frame", [owner, manage_ok](const httplib::Request & req, httplib::Response & res) {
+        if (!manage_ok(req, res)) return;
+        uint64_t after_seq = 0;
+        int wait_ms = 0;
+        if (req.has_param("after")) {
+            try {
+                after_seq = std::stoull(req.get_param_value("after"));
+            } catch (...) {
+                after_seq = 0;
+            }
+        }
+        if (req.has_param("wait")) {
+            try {
+                wait_ms = std::stoi(req.get_param_value("wait"));
+            } catch (...) {
+                wait_ms = 0;
+            }
+        }
+        const RemoteChallengeFrame f = owner->webview_frame(after_seq, wait_ms);
+        res.set_header("Cache-Control", "no-store");
+        if (!f.active) {
+            res.status = 404;
+            res.set_content(json{{"active", false}}.dump(), "application/json");
+            return;
+        }
+        if (!f.ok) {
+            res.status = 204;
+            return;
+        }
+        res.set_header("X-WebView-Seq", std::to_string(f.seq));
+        res.set_header("X-WebView-Session", std::to_string(f.session_id));
+        res.set_header("X-WebView-Width", std::to_string(f.width));
+        res.set_header("X-WebView-Height", std::to_string(f.height));
+        res.set_content(f.bytes, f.content_type);
+    });
+    d.svr.Post("/manage/webview/input", [owner, manage_ok](const httplib::Request & req, httplib::Response & res) {
+        if (!manage_ok(req, res)) return;
+        json b = parse_json(req.body);
+        if (b.is_discarded() || !b.is_object()) {
+            res.status = 400;
+            res.set_content(json{{"ok", false}, {"error", "expected an input object"}}.dump(), "application/json");
+            return;
+        }
+        json out = owner->webview_input(b);
+        if (!out.value("ok", false)) res.status = out.value("status", 400);
+        out.erase("status");
+        res.set_content(out.dump(), "application/json");
+    });
+    d.svr.Post("/manage/webview/close", [owner, manage_ok](const httplib::Request & req, httplib::Response & res) {
+        if (!manage_ok(req, res)) return;
+        res.set_content(owner->webview_close().dump(), "application/json");
+    });
     // /imagine from a client on the network (bmoe-server's POST /api/generated-images/imagine): draws
     // the prompt and keeps the image with the conversation, as the desktop window's /imagine does.
     // Body {conversation, prompt, after, referenceFile?, referenceImage?}; answers {ok, file, seconds, id, after}
@@ -2592,6 +2699,62 @@ json ToolServer::mcp_restore() {
         return json{{"ok", false}, {"message", err}, {"state", d.state_locked()}};
     }
     return json{{"ok", true}, {"message", "Restored previous MCP servers."}, {"state", d.state_locked()}};
+}
+
+json ToolServer::webview_state() const {
+    const Impl & d = *impl_;
+    if (!d.browser) {
+        return json{{"active", false}, {"sessionId", 0}, {"url", ""}, {"title", ""},
+                    {"reason", ""}, {"viewportWidth", 0}, {"viewportHeight", 0}, {"frameSeq", 0}};
+    }
+    const RemoteChallengeState s = d.browser->remote_state();
+    return json{{"active", s.active},
+                {"sessionId", s.session_id},
+                {"url", s.url},
+                {"title", s.title},
+                {"reason", s.reason},
+                {"viewportWidth", s.viewport_width},
+                {"viewportHeight", s.viewport_height},
+                {"frameSeq", s.frame_seq}};
+}
+
+RemoteChallengeFrame ToolServer::webview_frame(uint64_t after_seq, int wait_ms) const {
+    const Impl & d = *impl_;
+    if (!d.browser) return RemoteChallengeFrame{};
+    return d.browser->remote_frame(after_seq, wait_ms);
+}
+
+json ToolServer::webview_input(const json & req) {
+    Impl & d = *impl_;
+    if (!d.browser) return json{{"ok", false}, {"status", 404}, {"error", "WebView2 is not available."}};
+    RemoteChallengeInput in;
+    if (req.contains("type") && req["type"].is_string()) in.type = req["type"].get<std::string>();
+    if (req.contains("x") && req["x"].is_number()) in.x = req["x"].get<double>();
+    if (req.contains("y") && req["y"].is_number()) in.y = req["y"].get<double>();
+    if (req.contains("button") && req["button"].is_string()) in.button = req["button"].get<std::string>();
+    if (req.contains("clickCount") && req["clickCount"].is_number_integer()) in.click_count = req["clickCount"].get<int>();
+    if (req.contains("deltaX") && req["deltaX"].is_number()) in.delta_x = req["deltaX"].get<double>();
+    if (req.contains("deltaY") && req["deltaY"].is_number()) in.delta_y = req["deltaY"].get<double>();
+    if (req.contains("text") && req["text"].is_string()) in.text = req["text"].get<std::string>();
+    if (req.contains("key") && req["key"].is_string()) in.key = req["key"].get<std::string>();
+    if (req.contains("code") && req["code"].is_string()) in.code = req["code"].get<std::string>();
+    if (req.contains("windowsVirtualKeyCode") && req["windowsVirtualKeyCode"].is_number_integer()) {
+        in.windows_virtual_key_code = req["windowsVirtualKeyCode"].get<int>();
+    }
+    std::string err;
+    if (!d.browser->remote_input(in, err)) {
+        const int code = (err.find("active") != std::string::npos) ? 409 : 400;
+        return json{{"ok", false}, {"status", code}, {"error", err}};
+    }
+    return json{{"ok", true}};
+}
+
+json ToolServer::webview_close() {
+    Impl & d = *impl_;
+    if (!d.browser) return json{{"ok", true}, {"wasActive", false}};
+    std::string err;
+    const bool was_active = d.browser->remote_close(err);
+    return json{{"ok", true}, {"wasActive", was_active}};
 }
 
 json ToolServer::mcp_upload_script(const std::string & filename, const std::string & content) {

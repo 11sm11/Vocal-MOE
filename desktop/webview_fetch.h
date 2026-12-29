@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -28,6 +29,49 @@ struct BrowserPage {
     std::string url, title, html, text, error;
 };
 
+// Live state of an interactive WebView2 challenge/login pause, exposed to remote clients.
+struct RemoteChallengeState {
+    bool active = false;
+    uint64_t session_id = 0;
+    std::string url;
+    std::string title;
+    std::string reason; // "challenge" or "login"
+    int viewport_width = 0;
+    int viewport_height = 0;
+    uint64_t frame_seq = 0;
+};
+
+struct RemoteChallengeFrame {
+    bool ok = false;
+    bool active = false;
+    uint64_t session_id = 0;
+    uint64_t seq = 0;
+    int width = 0;
+    int height = 0;
+    std::string content_type = "image/jpeg";
+    std::string bytes;
+};
+
+struct RemoteChallengeInput {
+    std::string type; // mouseMoved, mousePressed, mouseReleased, mouseWheel, insertText, keyDown, keyUp
+    double x = 0.0;
+    double y = 0.0;
+    std::string button = "left";
+    int click_count = 1;
+    double delta_x = 0.0;
+    double delta_y = 0.0;
+    std::string text;
+    std::string key;
+    std::string code;
+    int windows_virtual_key_code = 0;
+};
+
+// Portable helpers for remote challenge CDP input validation/encoding and base64 JPEG decoding.
+bool validate_remote_input(const RemoteChallengeInput & in, std::string & error);
+bool build_cdp_input_command(const RemoteChallengeInput & in, std::string & method, std::string & params_json,
+                             std::string & error);
+std::string base64_decode(const std::string & in);
+
 // A persistent browser with its own profile, separate from the app's UI.
 class WebViewFetcher {
 public:
@@ -37,9 +81,18 @@ public:
     WebViewFetcher & operator=(const WebViewFetcher &) = delete;
 
     BrowserPage fetch(const std::string & url, int initial_status);
+    // Persistent interactive co-browse session (stays open across turns until closed).
+    BrowserPage open_live(const std::string & url);
+    BrowserPage read_live(std::string * out_screenshot_png = nullptr);
     void resume();   // allow fetches when the tool server starts
     void cancel();   // interrupt a fetch, including one waiting for the person
     void shutdown(); // close the browser and join its thread
+
+    // Remote challenge clearing (thread-safe; may be called from HTTP worker threads).
+    RemoteChallengeState remote_state() const;
+    RemoteChallengeFrame remote_frame(uint64_t after_seq = 0, int wait_ms = 0) const;
+    bool remote_input(const RemoteChallengeInput & input, std::string & error);
+    bool remote_close(std::string & error);
 
 private:
     struct Impl;

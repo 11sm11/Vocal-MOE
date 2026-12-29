@@ -118,6 +118,9 @@ bool is_chat_route(const std::string & method, const std::string & path) {
     if (path == "/api/memories") return m == "GET" || m == "PUT";
     // Images made on this PC, shown by a chat client such as Vocal MOE Remote.
     if (path == "/api/generated-images/imagine") return m == "POST";
+    // Interactive WebView2 challenge clearing inside chat (Vocal MOE Remote / LAN browser).
+    if (path == "/api/tools/webview/state" || path == "/api/tools/webview/frame") return m == "GET";
+    if (path == "/api/tools/webview/input" || path == "/api/tools/webview/close") return m == "POST";
     for (const char * p : {"/api/generated-images/file/", "/api/generated-images/chat/"}) {
         const std::string pre = p;
         if (path.compare(0, pre.size(), pre) == 0) {

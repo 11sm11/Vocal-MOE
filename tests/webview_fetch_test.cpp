@@ -241,10 +241,80 @@ int main() {
               "long article about bots does not trigger fallback");
     }
 
+    {
+        // Remote challenge CDP helpers: base64 decoding and input validation/encoding.
+        check(base64_decode("SGVsbG8sIFdvcmxkIQ==") == "Hello, World!", "base64_decode decodes standard payload");
+        check(base64_decode("QUI=") == "AB", "base64_decode handles padding");
+        check(base64_decode("  SGVs\nbG8= ") == "Hello", "base64_decode ignores whitespace");
+
+        std::string method, params, err;
+        RemoteChallengeInput click;
+        click.type = "mousePressed";
+        click.x = 320.5;
+        click.y = 240.0;
+        click.button = "left";
+        click.click_count = 1;
+        check(build_cdp_input_command(click, method, params, err) && method == "Input.dispatchMouseEvent" &&
+                  params.find("\"mousePressed\"") != std::string::npos &&
+                  params.find("\"buttons\":1") != std::string::npos,
+              "mousePressed builds Input.dispatchMouseEvent with buttons=1");
+
+        RemoteChallengeInput wheel;
+        wheel.type = "mouseWheel";
+        wheel.x = 500;
+        wheel.y = 400;
+        wheel.delta_x = 0;
+        wheel.delta_y = 240;
+        check(build_cdp_input_command(wheel, method, params, err) && method == "Input.dispatchMouseEvent" &&
+                  params.find("\"mouseWheel\"") != std::string::npos &&
+                  params.find("\"deltaY\":240") != std::string::npos,
+              "mouseWheel builds Input.dispatchMouseEvent scroll payload");
+
+        RemoteChallengeInput txt;
+        txt.type = "insertText";
+        txt.text = "user@example.com";
+        check(build_cdp_input_command(txt, method, params, err) && method == "Input.insertText" &&
+                  params.find("user@example.com") != std::string::npos,
+              "insertText builds Input.insertText payload");
+
+        RemoteChallengeInput enter;
+        enter.type = "keyDown";
+        enter.key = "Enter";
+        enter.code = "Enter";
+        enter.windows_virtual_key_code = 13;
+        check(build_cdp_input_command(enter, method, params, err) && method == "Input.dispatchKeyEvent" &&
+                  params.find("\"windowsVirtualKeyCode\":13") != std::string::npos &&
+                  params.find("\"text\":\"\\r\"") != std::string::npos,
+              "Enter keyDown includes carriage return text and VK code");
+
+        RemoteChallengeInput bad;
+        bad.type = "evalScript";
+        check(!build_cdp_input_command(bad, method, params, err), "unsupported input type is rejected");
+
+        RemoteChallengeInput neg;
+        neg.type = "mousePressed";
+        neg.x = -5;
+        neg.y = 10;
+        check(!build_cdp_input_command(neg, method, params, err), "negative pointer coordinates are rejected");
+    }
+
 #ifndef _WIN32
     WebViewFetcher f("");
     const BrowserPage p = f.fetch("https://example.com/", 403);
     check(!p.ok && !p.error.empty(), "non-Windows stub is unavailable");
+    check(!f.open_live("https://example.com/").ok, "non-Windows open_live is unavailable");
+    check(!f.read_live().ok, "non-Windows read_live is unavailable");
+    check(!f.remote_state().active, "non-Windows remote_state is inactive");
+    check(!f.remote_frame(0, 0).active, "non-Windows remote_frame is inactive");
+    {
+        std::string err;
+        RemoteChallengeInput click;
+        click.type = "mousePressed";
+        click.x = 10;
+        click.y = 20;
+        check(!f.remote_input(click, err) && !err.empty(), "non-Windows remote_input reports inactive");
+        check(!f.remote_close(err), "non-Windows remote_close returns false");
+    }
     f.shutdown();
 #endif
     return failures ? 1 : 0;

@@ -5,6 +5,7 @@
 #pragma once
 
 #include "image_gen.h"
+#include "webview_fetch.h"
 
 #include <nlohmann/json.hpp>
 
@@ -56,6 +57,11 @@ public:
     json mcp_open_script(const std::string & path);
     json mcp_list() const;
     json mcp_restore();
+    // Remote interactive WebView2 challenge clearing.
+    json webview_state() const;
+    RemoteChallengeFrame webview_frame(uint64_t after_seq = 0, int wait_ms = 0) const;
+    json webview_input(const json & req);
+    json webview_close();
 
 private:
     struct Impl;

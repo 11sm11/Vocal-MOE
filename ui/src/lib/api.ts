@@ -213,6 +213,10 @@ export const api = {
   mcpList: () => request<unknown>('GET', 'api/tools/mcp'),
   mcpRestore: () => request<{ ok: boolean; message?: string; state?: unknown }>('POST', 'api/tools/mcp/restore', {}),
   mcpReload: () => request<{ ok: boolean; count?: number; error?: string; warnings?: string[] }>('POST', 'api/tools/mcp/reload', {}),
+  webviewState: () => request<unknown>('GET', 'api/tools/webview/state'),
+  webviewInput: (payload: Record<string, unknown>) =>
+    request<{ ok: boolean; error?: string }>('POST', 'api/tools/webview/input', payload),
+  webviewClose: () => request<{ ok: boolean; wasActive?: boolean }>('POST', 'api/tools/webview/close', {}),
   /** A direct https link to a gguf, as a catalog entry; the download is then `download(id)`. */
   addUrl: (url: string) => request<HfAdded>('POST', 'api/models/url', { url }, isHfAdded),
   /** Delete a model from the models folder, named as the listing names it (`folder/name`), never a path. */
@@ -294,4 +298,30 @@ export async function openEvents(
   } finally {
     reader.cancel().catch(() => {});
   }
+}
+
+export type WebViewFrameResult =
+  | { status: 200; blob: Blob; seq: number; sessionId: number; width: number; height: number }
+  | { status: 204 }
+  | { status: 404 };
+
+export async function fetchWebViewFrame(
+  afterSeq: number,
+  waitMs: number,
+  signal?: AbortSignal,
+): Promise<WebViewFrameResult> {
+  const res = await fetch(`api/tools/webview/frame?after=${afterSeq}&wait=${waitMs}`, {
+    headers: { ...auth.headers() },
+    cache: 'no-store',
+    signal,
+  });
+  if (res.status === 204) return { status: 204 };
+  if (res.status === 404) return { status: 404 };
+  if (!res.ok) throw await failed(res);
+  const blob = await res.blob();
+  const seq = Number(res.headers.get('X-WebView-Seq') || '0') || afterSeq;
+  const sessionId = Number(res.headers.get('X-WebView-Session') || '0') || 0;
+  const width = Number(res.headers.get('X-WebView-Width') || '0') || 0;
+  const height = Number(res.headers.get('X-WebView-Height') || '0') || 0;
+  return { status: 200, blob, seq, sessionId, width, height };
 }

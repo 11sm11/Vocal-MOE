@@ -769,8 +769,15 @@ ChatRequest Agent::build_request(const json & conv, const std::string & system, 
                 const bool is_generate = tool_name == gen || (tool_name.size() > gen.size() + 1 &&
                     tool_name.compare(tool_name.size() - gen.size(), gen.size(), gen) == 0 &&
                     tool_name[tool_name.size() - gen.size() - 1] == '_');
+                const std::string bread = "browser_read";
+                const bool is_browser_read = tool_name == bread || (tool_name.size() > bread.size() + 1 &&
+                    tool_name.compare(tool_name.size() - bread.size(), bread.size(), bread) == 0 &&
+                    tool_name[tool_name.size() - bread.size() - 1] == '_');
                 if (is_generate && tool_item.value("state", "") == "done")
                     show_generated("The image the generate_image tool just made, as the person sees it in the chat:",
+                                   generated_names_in(tool_item.value("result", "")));
+                if (is_browser_read && tool_item.value("state", "") == "done")
+                    show_generated("Screenshot of the current interactive browser page from browser_read:",
                                    generated_names_in(tool_item.value("result", "")));
                 show_imagined_after(tool_item.value("id", ""));
             }

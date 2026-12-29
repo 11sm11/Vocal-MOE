@@ -4820,6 +4820,28 @@ static void agent_routes_late_deps_tests() {
     tools.Get("/manage/state", [](const httplib::Request &, httplib::Response & res) {
         res.set_content(R"({"tools": 2})", "application/json");
     });
+    tools.Get("/manage/webview/state", [](const httplib::Request &, httplib::Response & res) {
+        res.set_content(R"({"active":true,"sessionId":7,"url":"https://example.com/check","title":"Check","reason":"challenge","viewportWidth":1024,"viewportHeight":768,"frameSeq":3})",
+                        "application/json");
+    });
+    tools.Get("/manage/webview/frame", [](const httplib::Request & req, httplib::Response & res) {
+        if (req.has_param("after") && req.get_param_value("after") == "3") {
+            res.status = 204;
+            return;
+        }
+        res.set_header("X-WebView-Seq", "3");
+        res.set_header("X-WebView-Session", "7");
+        res.set_header("X-WebView-Width", "1024");
+        res.set_header("X-WebView-Height", "768");
+        res.set_content(std::string("\xff\xd8\xff\xd9", 4), "image/jpeg");
+    });
+    tools.Post("/manage/webview/input", [](const httplib::Request & req, httplib::Response & res) {
+        const json b = json::parse(req.body, nullptr, false);
+        res.set_content(json{{"ok", b.is_object() && b.value("type", "") == "mousePressed"}}.dump(), "application/json");
+    });
+    tools.Post("/manage/webview/close", [](const httplib::Request &, httplib::Response & res) {
+        res.set_content(R"({"ok":true,"wasActive":true})", "application/json");
+    });
     const int tools_port = tools.bind_to_any_port("127.0.0.1");
     std::thread tools_listener([&] { tools.listen_after_bind(); });
     tools.wait_until_ready();
@@ -4857,6 +4879,36 @@ static void agent_routes_late_deps_tests() {
         json body = res ? json::parse(res->body, nullptr, false) : json();
         check(res && res->status == 200 && body.value("available", false) && body.value("tools", 0) == 2,
               "GET /api/tools/state reads the mcp.json set after registration");
+    }
+    {
+        const auto res = cli.Get("/api/tools/webview/state");
+        json body = res ? json::parse(res->body, nullptr, false) : json();
+        check(res && res->status == 200 && body.value("active", false) && body.value("sessionId", 0) == 7 &&
+                  body.value("viewportWidth", 0) == 1024,
+              "GET /api/tools/webview/state forwards active WebView2 challenge state");
+    }
+    {
+        const auto res = cli.Get("/api/tools/webview/frame?after=0&wait=500");
+        check(res && res->status == 200 && res->body.size() == 4 &&
+                  res->get_header_value("Content-Type").find("image/jpeg") != std::string::npos &&
+                  res->get_header_value("X-WebView-Seq") == "3" &&
+                  res->get_header_value("X-WebView-Width") == "1024",
+              "GET /api/tools/webview/frame forwards binary JPEG and X-WebView-* headers");
+    }
+    {
+        const auto res = cli.Get("/api/tools/webview/frame?after=3&wait=100");
+        check(res && res->status == 204, "GET /api/tools/webview/frame forwards 204 when no newer frame");
+    }
+    {
+        const auto res = cli.Post("/api/tools/webview/input", R"({"type":"mousePressed","x":120,"y":80})", "application/json");
+        json body = res ? json::parse(res->body, nullptr, false) : json();
+        check(res && res->status == 200 && body.value("ok", false), "POST /api/tools/webview/input forwards pointer events");
+    }
+    {
+        const auto res = cli.Post("/api/tools/webview/close", "{}", "application/json");
+        json body = res ? json::parse(res->body, nullptr, false) : json();
+        check(res && res->status == 200 && body.value("ok", false) && body.value("wasActive", false),
+              "POST /api/tools/webview/close forwards close/continue signal");
     }
 
     svr.stop();

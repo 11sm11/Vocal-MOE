@@ -168,6 +168,12 @@ public:
     bool stop(const std::string & conversation);
     bool running(const std::string & conversation) const;
 
+    // The conversation that owns the shared live browser session.
+    void set_webview_owner(const std::string & conv_id);
+    std::string webview_owner() const;
+    unsigned long long webview_owner_generation() const;
+    void clear_webview_owner_if_inactive(unsigned long long generation);
+
     // The conversation as the API shows it: the stored one, with `state` from the live run.
     bool conversation(const std::string & id, json & out) const;
     json list_conversations() const;
@@ -237,6 +243,8 @@ private:
     // `item_id`: the card the call already has from while it was written; empty for a new one.
     json run_tool(Run & run, const json & conv, const ChatToolCall & call, const std::string & item_id = "");
     bool wait_approval(Run & run, const std::string & conv_id, json & item);
+    void begin_webview_call(const std::string & conv_id);
+    void end_webview_call();
     ChatOutcome ask_model(Run & run,
                           const json & conv,
                           const ChatRequest & req,
@@ -275,6 +283,11 @@ private:
     void scheduler_loop();
 
     AgentDeps d_;
+
+    mutable std::mutex webview_owner_mu_;
+    std::string webview_owner_conv_;
+    unsigned long long webview_owner_generation_ = 0;
+    int webview_calls_ = 0;
 
     mutable std::mutex m_; // runs_, threads, shutdown
     std::condition_variable cv_;

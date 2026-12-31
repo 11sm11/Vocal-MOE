@@ -213,7 +213,11 @@ export const api = {
   mcpList: () => request<unknown>('GET', 'api/tools/mcp'),
   mcpRestore: () => request<{ ok: boolean; message?: string; state?: unknown }>('POST', 'api/tools/mcp/restore', {}),
   mcpReload: () => request<{ ok: boolean; count?: number; error?: string; warnings?: string[] }>('POST', 'api/tools/mcp/reload', {}),
-  webviewState: () => request<unknown>('GET', 'api/tools/webview/state'),
+  webviewState: (conversationId?: string) =>
+    request<unknown>(
+      'GET',
+      conversationId ? 'api/tools/webview/state?conversation=' + encodeURIComponent(conversationId) : 'api/tools/webview/state',
+    ),
   webviewInput: (payload: Record<string, unknown>) =>
     request<{ ok: boolean; error?: string }>('POST', 'api/tools/webview/input', payload),
   webviewClose: () => request<{ ok: boolean; wasActive?: boolean }>('POST', 'api/tools/webview/close', {}),

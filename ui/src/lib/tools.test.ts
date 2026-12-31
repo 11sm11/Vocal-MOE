@@ -172,4 +172,18 @@ describe('MCP editor Save button', () => {
     expect(built.ok).toBe(true);
     expect(mcpDraftToPayload({ ...draft, name: '  ' }).ok).toBe(false);
   });
+
+  it('saves numeric, string and empty MCP timeout values', () => {
+    const draft = { ...emptyMcpDraft(), name: 'edited', command: 'python', scriptPath: 'C:\\m.py' };
+    for (const timeoutMs of [60000 as unknown as string, '60000']) {
+      const built = mcpDraftToPayload({ ...draft, timeoutMs });
+      expect(built.ok).toBe(true);
+      if (built.ok) expect(built.payload.timeout_ms).toBe(60000);
+      expect(mcpDraftToRaw({ ...draft, timeoutMs }).timeout_ms).toBe(60000);
+    }
+    const empty = mcpDraftToPayload({ ...draft, timeoutMs: '' });
+    expect(empty.ok).toBe(true);
+    if (empty.ok) expect(empty.payload).not.toHaveProperty('timeout_ms');
+    expect(mcpDraftToRaw({ ...draft, timeoutMs: '' })).not.toHaveProperty('timeout_ms');
+  });
 });

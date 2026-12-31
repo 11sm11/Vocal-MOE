@@ -4820,7 +4820,12 @@ static void agent_routes_late_deps_tests() {
     tools.Get("/manage/state", [](const httplib::Request &, httplib::Response & res) {
         res.set_content(R"({"tools": 2})", "application/json");
     });
-    tools.Get("/manage/webview/state", [](const httplib::Request &, httplib::Response & res) {
+    std::atomic<bool> webview_active{true};
+    tools.Get("/manage/webview/state", [&webview_active](const httplib::Request &, httplib::Response & res) {
+        if (!webview_active.load()) {
+            res.set_content(R"({"active":false})", "application/json");
+            return;
+        }
         res.set_content(R"({"active":true,"sessionId":7,"url":"https://example.com/check","title":"Check","reason":"challenge","viewportWidth":1024,"viewportHeight":768,"frameSeq":3})",
                         "application/json");
     });
@@ -4861,6 +4866,10 @@ static void agent_routes_late_deps_tests() {
     d.store = &store;
     d.data_dir = dir.u8string();
     d.mcp_config_path = (dir / "mcp.json").u8string();
+    bmoe::server::agent::AgentDeps agent_deps;
+    agent_deps.store = &store;
+    bmoe::server::agent::Agent webview_agent(agent_deps);
+    d.agent = &webview_agent;
 
     httplib::Client cli("127.0.0.1", port);
     cli.set_read_timeout(10, 0);
@@ -4888,6 +4897,32 @@ static void agent_routes_late_deps_tests() {
               "GET /api/tools/webview/state forwards active WebView2 challenge state");
     }
     {
+        webview_agent.set_webview_owner(id);
+        const auto own = cli.Get("/api/tools/webview/state?conversation=" + id);
+        const json own_body = own ? json::parse(own->body, nullptr, false) : json();
+        check(own && own->status == 200 && own_body.value("active", false) &&
+                  own_body.value("conversation_id", "") == id,
+              "GET /api/tools/webview/state?conversation=<id> shows the browser to its owning conversation");
+        const auto other = cli.Get("/api/tools/webview/state?conversation=another-chat");
+        const json other_body = other ? json::parse(other->body, nullptr, false) : json();
+        check(other && other->status == 200 && other_body == json{{"active", false}},
+              "GET /api/tools/webview/state?conversation=<id> hides the browser from other conversations");
+        const auto global = cli.Get("/api/tools/webview/state");
+        const json global_body = global ? json::parse(global->body, nullptr, false) : json();
+        check(global && global->status == 200 && global_body.value("active", false) &&
+                  global_body.value("conversation_id", "") == id,
+              "GET /api/tools/webview/state without a conversation still reports the active browser and its owner");
+
+        webview_active = false;
+        const auto inactive = cli.Get("/api/tools/webview/state?conversation=" + id);
+        const json inactive_body = inactive ? json::parse(inactive->body, nullptr, false) : json();
+        check(inactive && inactive->status == 200 && !inactive_body.value("active", true) &&
+                  webview_agent.webview_owner().empty(),
+              "GET /api/tools/webview/state clears the owner when the browser is inactive");
+        webview_active = true;
+        webview_agent.set_webview_owner(id);
+    }
+    {
         const auto res = cli.Get("/api/tools/webview/frame?after=0&wait=500");
         check(res && res->status == 200 && res->body.size() == 4 &&
                   res->get_header_value("Content-Type").find("image/jpeg") != std::string::npos &&
@@ -4909,6 +4944,7 @@ static void agent_routes_late_deps_tests() {
         json body = res ? json::parse(res->body, nullptr, false) : json();
         check(res && res->status == 200 && body.value("ok", false) && body.value("wasActive", false),
               "POST /api/tools/webview/close forwards close/continue signal");
+        check(webview_agent.webview_owner().empty(), "POST /api/tools/webview/close clears the browser owner");
     }
 
     svr.stop();

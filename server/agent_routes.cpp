@@ -924,15 +924,32 @@ void register_tools_routes(httplib::Server & svr, const AgentRouteDeps & d) {
         send_json(res, d.reload_mcp());
     });
     // Remote interactive WebView2 challenge clearing: live screencast, pointer/keyboard input, close.
-    svr.Get("/api/tools/webview/state", [&d](const httplib::Request &, httplib::Response & res) {
+    svr.Get("/api/tools/webview/state", [&d](const httplib::Request & req, httplib::Response & res) {
         ToolsEndpoint e;
         int status = 0;
         std::string answer;
         res.set_header("Cache-Control", "no-store");
+        const unsigned long long generation = d.agent ? d.agent->webview_owner_generation() : 0;
         if (!tools_endpoint(d.mcp_config_path, e) || !tools_forward(e, "GET", "/manage/webview/state", "", status, answer) ||
             status != 200) {
             send_json(res, json{{"active", false}});
             return;
+        }
+        json state = json::parse(answer, nullptr, false);
+        if (d.agent && state.is_object()) {
+            if (state.contains("active") && state["active"] == true) {
+                const std::string owner = d.agent->webview_owner();
+                if (!owner.empty()) {
+                    if (req.has_param("conversation") && owner != req.get_param_value("conversation")) {
+                        send_json(res, json{{"active", false}});
+                        return;
+                    }
+                    state["conversation_id"] = owner;
+                    answer = state.dump();
+                }
+            } else if (state.contains("active") && state["active"] == false) {
+                d.agent->clear_webview_owner_if_inactive(generation);
+            }
         }
         res.status = status;
         res.set_content(answer, "application/json");
@@ -980,7 +997,11 @@ void register_tools_routes(httplib::Server & svr, const AgentRouteDeps & d) {
         }
     });
     svr.Post("/api/tools/webview/input", forward("/manage/webview/input"));
-    svr.Post("/api/tools/webview/close", forward("/manage/webview/close"));
+    svr.Post("/api/tools/webview/close", [&d, close = forward("/manage/webview/close")](const httplib::Request & req,
+                                                                                       httplib::Response & res) {
+        close(req, res);
+        if (d.agent) d.agent->set_webview_owner("");
+    });
 }
 
 // Images the Windows app's local image generation saved (desktop/image_gen.h), in

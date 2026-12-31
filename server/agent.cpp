@@ -263,6 +263,42 @@ Agent::Agent(AgentDeps deps) : d_(std::move(deps)) {
     if (!d_.run_command) d_.run_command = platform::run_command;
 }
 
+void Agent::set_webview_owner(const std::string & conv_id) {
+    std::lock_guard<std::mutex> lk(webview_owner_mu_);
+    webview_owner_conv_ = conv_id;
+    ++webview_owner_generation_;
+}
+
+std::string Agent::webview_owner() const {
+    std::lock_guard<std::mutex> lk(webview_owner_mu_);
+    return webview_owner_conv_;
+}
+
+unsigned long long Agent::webview_owner_generation() const {
+    std::lock_guard<std::mutex> lk(webview_owner_mu_);
+    return webview_owner_generation_;
+}
+
+void Agent::clear_webview_owner_if_inactive(unsigned long long generation) {
+    std::lock_guard<std::mutex> lk(webview_owner_mu_);
+    // A browser tool may still be loading its page before the browser reports itself active.
+    // Keep its owner until then, and ignore a poll that started before a newer owner was set.
+    if (webview_calls_ == 0 && generation == webview_owner_generation_) webview_owner_conv_.clear();
+}
+
+void Agent::begin_webview_call(const std::string & conv_id) {
+    std::lock_guard<std::mutex> lk(webview_owner_mu_);
+    webview_owner_conv_ = conv_id;
+    ++webview_owner_generation_;
+    ++webview_calls_;
+}
+
+void Agent::end_webview_call() {
+    std::lock_guard<std::mutex> lk(webview_owner_mu_);
+    --webview_calls_;
+    ++webview_owner_generation_;
+}
+
 Agent::~Agent() {
     shutdown();
 }
@@ -1082,9 +1118,19 @@ json Agent::run_tool(Run & run, const json & conv, const ChatToolCall & call, co
 
     ToolOutput o;
     if (is_mcp) {
+        const std::string & mcp_name = mcp_tool->second.name;
+        const bool uses_webview = mcp_name.rfind("browser_", 0) == 0 || mcp_name == "web_fetch";
+        if (uses_webview) begin_webview_call(conv_id);
         std::string text;
-        const bool ok = d_.mcp->call(mcp_tool->second.server, mcp_tool->second.name, args, text,
-                                     [&run] { return run.stop.load(); });
+        bool ok = false;
+        try {
+            ok = d_.mcp->call(mcp_tool->second.server, mcp_tool->second.name, args, text,
+                              [&run] { return run.stop.load(); });
+        } catch (...) {
+            if (uses_webview) end_webview_call();
+            throw;
+        }
+        if (uses_webview) end_webview_call();
         o = {ok, ok ? (text.empty() ? "(no output)" : text)
                           : text.compare(0, 6, "Error:") == 0 ? text : "Error: " + text, "", ""};
     } else if (call.name == "read_file")

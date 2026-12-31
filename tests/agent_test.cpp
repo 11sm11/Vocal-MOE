@@ -2582,6 +2582,9 @@ static void browser_screenshot_pruning_tests() {
     json item;
     rig->agent->send(c, "browse the web", json::array(), false, false, item);
     check(rig->wait_done(c), "browser pruning: the browsing run ends");
+    check(rig->agent->webview_owner() == c, "browser tools: the conversation that used the browser owns it");
+    rig->agent->clear_webview_owner_if_inactive(rig->agent->webview_owner_generation());
+    check(rig->agent->webview_owner().empty(), "browser tools: an inactive browser's owner is cleared after its tool ends");
     GenerateRequest r = rig->last_request();
     check(images(r) == shots(3, 5) && wrappers(r) == 3,
           "browser pruning: five browser actions leave only the last three screenshots in the model request");

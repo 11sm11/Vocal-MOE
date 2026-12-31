@@ -296,7 +296,8 @@ export function mcpDraftToRaw(d: McpFormDraft): Record<string, unknown> {
   } else if (url) {
     out.url = url;
   }
-  const timeout = Number(d.timeoutMs.trim());
+  const timeoutRaw = String(d.timeoutMs ?? '').trim();
+  const timeout = Number(timeoutRaw);
   if (Number.isInteger(timeout) && timeout > 0) out.timeout_ms = timeout;
   if (d.trust.trim()) out.trust = d.trust.trim();
   out.prefix = d.prefix;
@@ -423,7 +424,8 @@ export function mcpDraftToPayload(d: McpFormDraft): { ok: true; payload: Record<
     prefix: d.prefix,
     url: d.url.trim(),
   };
-  const timeout = Number(d.timeoutMs.trim());
+  const timeoutRaw = String(d.timeoutMs ?? '').trim();
+  const timeout = Number(timeoutRaw);
   if (Number.isInteger(timeout) && timeout > 0) payload.timeout_ms = timeout;
   if (d.oldName) payload.oldName = d.oldName;
   return { ok: true, payload };

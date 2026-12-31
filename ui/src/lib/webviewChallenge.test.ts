@@ -35,6 +35,16 @@ describe('webviewChallenge helpers', () => {
     });
   });
 
+  it('scopes the browser state to its owning conversation', () => {
+    const state = { active: true, sessionId: 4, conversation_id: 'chat-a' };
+    expect(parseWebViewChallengeState(state).conversationId).toBe('chat-a');
+    expect(parseWebViewChallengeState(state, 'chat-a')).toMatchObject({ active: true, conversationId: 'chat-a' });
+    expect(parseWebViewChallengeState(state, 'chat-b').active).toBe(false);
+    expect(parseWebViewChallengeState(state, '').active).toBe(false);
+    expect(parseWebViewChallengeState({ active: true, sessionId: 4 }, 'chat-b').active).toBe(true);
+    expect(parseWebViewChallengeState({ active: false, conversation_id: 'chat-a' }, 'chat-a').active).toBe(false);
+  });
+
   it('extracts display host cleanly', () => {
     expect(displayHost('https://sub.example.com/login?next=1')).toBe('sub.example.com');
     expect(displayHost('not a url')).toBe('not a url');

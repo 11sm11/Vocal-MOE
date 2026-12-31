@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { preview, BROWSER_DOCK_MIN_WIDTH } from '../../stores/preview.svelte';
   import { api, fetchWebViewFrame } from '../../lib/api';
   import { agent } from '../../stores/agent.svelte';
@@ -18,7 +18,12 @@
     type WebViewInputPayload,
   } from '../../lib/webviewChallenge';
 
+  let { conversationId = '' }: { conversationId?: string } = $props();
+
   let challenge = $state<WebViewChallengeState>(inactiveChallengeState());
+  let boundConversationId = untrack(() => conversationId);
+  let conversationGeneration = 0;
+  let disposed = false;
   let fullscreen = $state(false);
   let windowWidth = $state(typeof window === 'undefined' ? 1280 : window.innerWidth);
   let canDock = $derived(windowWidth >= BROWSER_DOCK_MIN_WIDTH);
@@ -134,8 +139,11 @@
   }
 
   async function pollState() {
+    const requested = conversationId;
+    const generation = conversationGeneration;
     try {
-      const next = parseWebViewChallengeState(await api.webviewState());
+      const next = parseWebViewChallengeState(await api.webviewState(requested), requested);
+      if (disposed || generation !== conversationGeneration || requested !== conversationId) return;
       if (next.active) {
         const sessionChanged = !challenge.active || challenge.sessionId !== next.sessionId;
         challenge = next;
@@ -157,6 +165,25 @@
     }
   }
 
+  $effect.pre(() => {
+    const id = conversationId;
+    if (id === boundConversationId) return;
+    boundConversationId = id;
+    conversationGeneration++;
+    untrack(() => {
+      stopStream();
+      challenge = inactiveChallengeState();
+      resetView();
+      showKeyboard = false;
+      closing = false;
+      textDraft = '';
+      dragging = false;
+      activePointerId = null;
+      clearFrame();
+      if (!disposed) void pollState();
+    });
+  });
+
   onMount(() => {
     void pollState();
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -171,6 +198,8 @@
     schedule();
     return () => {
       alive = false;
+      disposed = true;
+      conversationGeneration++;
       if (timer) clearTimeout(timer);
       stopStream();
       clearFrame();
@@ -350,11 +379,13 @@
   async function closeChallenge() {
     if (closing) return;
     closing = true;
+    const generation = conversationGeneration;
     try {
       await api.webviewClose();
     } catch {
       // ignore
     }
+    if (disposed || generation !== conversationGeneration) return;
     stopStream();
     challenge = inactiveChallengeState();
     resetView();
@@ -366,7 +397,7 @@
 
 <svelte:window bind:innerWidth={windowWidth} />
 
-{#if challenge.active}
+{#if challenge.active && (!challenge.conversationId || challenge.conversationId === conversationId)}
   <section
     class="wv-card"
     class:fullscreen

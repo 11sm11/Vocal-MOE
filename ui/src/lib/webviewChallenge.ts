@@ -2,6 +2,7 @@
 
 export interface WebViewChallengeState {
   active: boolean;
+  conversationId?: string;
   sessionId: number;
   url: string;
   title: string;
@@ -49,13 +50,17 @@ export function inactiveChallengeState(): WebViewChallengeState {
   };
 }
 
-export function parseWebViewChallengeState(v: unknown): WebViewChallengeState {
+export function parseWebViewChallengeState(v: unknown, currentConversationId?: string): WebViewChallengeState {
   if (!v || typeof v !== 'object') return inactiveChallengeState();
   const o = v as Record<string, unknown>;
   const active = o.active === true;
   if (!active) return inactiveChallengeState();
+  const conversationId = typeof o.conversation_id === 'string' ? o.conversation_id : '';
+  if (currentConversationId !== undefined && conversationId && conversationId !== currentConversationId)
+    return inactiveChallengeState();
   return {
     active: true,
+    ...(conversationId ? { conversationId } : {}),
     sessionId: typeof o.sessionId === 'number' && Number.isFinite(o.sessionId) ? o.sessionId : 0,
     url: typeof o.url === 'string' ? o.url : '',
     title: typeof o.title === 'string' ? o.title : '',

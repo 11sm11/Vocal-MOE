@@ -241,7 +241,7 @@
           {/if}
         </div>
       {/if}
-      <WebViewChallenge />
+      <WebViewChallenge conversationId={agent.currentId} />
       <Composer />
     </div>
   </div>

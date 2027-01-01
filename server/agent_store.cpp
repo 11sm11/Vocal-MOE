@@ -196,6 +196,20 @@ std::vector<std::string> AgentStore::load() {
         }
         memories_ = std::move(clean);
     }
+    if (read_json(d / "chatter_pins.json", j, warnings) && j.is_object()) {
+        for (auto it = j.begin(); it != j.end(); ++it) {
+            if (!it.value().is_array()) continue;
+            const std::string key = ascii_lower(normalize_chatter_name(it.key()));
+            std::vector<std::string> ids;
+            for (const json & v : it.value()) {
+                if (!v.is_string()) continue;
+                const std::string cid = v.get<std::string>();
+                if (cid.empty()) continue;
+                if (std::find(ids.begin(), ids.end(), cid) == ids.end()) ids.push_back(cid);
+            }
+            if (!ids.empty()) pins_[key] = std::move(ids);
+        }
+    }
     if (read_json(d / "skills.json", j, warnings) && j.is_object())
         for (auto it = j.begin(); it != j.end(); ++it)
             if (it.value().is_boolean()) skills_[it.key()] = it.value().get<bool>();
@@ -250,6 +264,119 @@ bool AgentStore::save_credentials_locked(std::string & err) const {
         j[id] = key;
     return write_file_atomic((fs::u8path(data_dir_) / "credentials.json").u8string(),
                              j.dump(2, ' ', false, json::error_handler_t::replace), true, err);
+}
+
+
+namespace {
+
+std::string make_snippet(const std::string & text, size_t match_pos, size_t match_len) {
+    constexpr size_t k_radius = 48;
+    const size_t start_raw = match_pos > k_radius ? match_pos - k_radius : 0;
+    size_t start = start_raw;
+    // Advance to a UTF-8 code-point boundary.
+    while (start < text.size() && (static_cast<unsigned char>(text[start]) & 0xC0) == 0x80) ++start;
+    const size_t end_raw = std::min(text.size(), match_pos + match_len + k_radius);
+    size_t end = end_raw;
+    while (end < text.size() && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) ++end;
+    std::string raw = text.substr(start, end - start);
+    // Collapse whitespace/newlines into single spaces.
+    std::string flat;
+    flat.reserve(raw.size());
+    bool space = false;
+    for (unsigned char ch : raw) {
+        if (is_space_byte(ch)) {
+            space = true;
+        } else {
+            if (space && !flat.empty()) flat += ' ';
+            space = false;
+            flat += static_cast<char>(ch);
+        }
+    }
+    if (start > 0 && !flat.empty()) flat = "..." + flat;
+    if (end < text.size() && !flat.empty()) flat += "...";
+    return flat;
+}
+
+} // namespace
+
+json AgentStore::search_conversations(const std::string & query, const std::string & chatter) const {
+    const std::string q = ascii_lower(trim_ascii(query));
+    const std::string pin_key = ascii_lower(normalize_chatter_name(chatter));
+    std::vector<json> out;
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        std::vector<std::string> pinned_ids;
+        if (const auto pit = pins_.find(pin_key); pit != pins_.end()) pinned_ids = pit->second;
+        const auto is_pinned = [&](const std::string & id) {
+            return std::find(pinned_ids.begin(), pinned_ids.end(), id) != pinned_ids.end();
+        };
+        for (const auto & [id, c] : conversations_) {
+            const std::string title = c.value("title", std::string());
+            const bool title_hit = q.empty() || ascii_lower(title).find(q) != std::string::npos;
+            std::string snippet;
+            bool body_hit = false;
+            if (!q.empty() && c.contains("items") && c["items"].is_array()) {
+                for (const json & item : c["items"]) {
+                    if (!item.is_object()) continue;
+                    const std::string kind = item.value("kind", "");
+                    if (kind != "user" && kind != "assistant") continue;
+                    if (!item.contains("text") || !item["text"].is_string()) continue;
+                    const std::string & text = item["text"].get_ref<const std::string &>();
+                    const std::string low = ascii_lower(text);
+                    const size_t pos = low.find(q);
+                    if (pos != std::string::npos) {
+                        body_hit = true;
+                        snippet = make_snippet(text, pos, q.size());
+                        break;
+                    }
+                }
+            }
+            if (!title_hit && !body_hit) continue;
+            json s = summary(c);
+            if (!snippet.empty()) s["match_snippet"] = snippet;
+            s["pinned"] = is_pinned(id);
+            out.push_back(std::move(s));
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const json & a, const json & b) {
+        const bool pa = a.value("pinned", false);
+        const bool pb = b.value("pinned", false);
+        if (pa != pb) return pa;
+        return a.value("updated", 0LL) > b.value("updated", 0LL);
+    });
+    json arr = json::array();
+    for (json & s : out) arr.push_back(std::move(s));
+    return arr;
+}
+
+std::vector<std::string> AgentStore::pinned_conversations(const std::string & chatter) const {
+    const std::string key = ascii_lower(normalize_chatter_name(chatter));
+    std::lock_guard<std::mutex> lk(m_);
+    const auto it = pins_.find(key);
+    if (it == pins_.end()) return {};
+    std::vector<std::string> live;
+    for (const std::string & id : it->second)
+        if (conversations_.count(id)) live.push_back(id);
+    return live;
+}
+
+bool AgentStore::set_conversation_pinned(const std::string & chatter,
+                                         const std::string & id,
+                                         bool pinned,
+                                         std::vector<std::string> & out) {
+    const std::string key = ascii_lower(normalize_chatter_name(chatter));
+    std::lock_guard<std::mutex> lk(m_);
+    if (!conversations_.count(id)) return false;
+    auto & vec = pins_[key];
+    vec.erase(std::remove(vec.begin(), vec.end(), id), vec.end());
+    if (pinned) vec.push_back(id);
+    if (vec.empty()) pins_.erase(key);
+    json pj = json::object();
+    for (const auto & [k, v] : pins_) pj[k] = v;
+    save_list_locked("chatter_pins.json", pj);
+    if (const auto it = pins_.find(key); it != pins_.end()) out = it->second;
+    else out.clear();
+    return true;
 }
 
 json AgentStore::list_conversations() const {
@@ -330,6 +457,20 @@ bool AgentStore::edit_conversation(const std::string & id,
 bool AgentStore::remove_conversation(const std::string & id) {
     std::lock_guard<std::mutex> lk(m_);
     if (!conversations_.erase(id)) return false;
+    bool pins_changed = false;
+    for (auto it = pins_.begin(); it != pins_.end();) {
+        auto & vec = it->second;
+        const size_t before = vec.size();
+        vec.erase(std::remove(vec.begin(), vec.end(), id), vec.end());
+        if (vec.size() != before) pins_changed = true;
+        if (vec.empty()) it = pins_.erase(it);
+        else ++it;
+    }
+    if (pins_changed) {
+        json pj = json::object();
+        for (const auto & [k, vec] : pins_) pj[k] = vec;
+        save_list_locked("chatter_pins.json", pj);
+    }
     std::error_code ec;
     fs::remove(fs::u8path(dir()) / "conversations" / (id + ".json"), ec);
     return true;

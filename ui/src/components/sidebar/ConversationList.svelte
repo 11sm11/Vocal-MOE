@@ -1,6 +1,8 @@
 <script lang="ts">
-  // The sidebar's conversations, by workspace and by date (lib/items' groupConversations), each a
-  // link with its state, renamed in place and deleted on a second press. The list follows the profile filter chosen in the sidebar (prefs.profileFilter).
+  // The sidebar's conversations, pinned first (per chatter), then by workspace and by date
+  // (lib/items' groupConversations). Each row is a link with its state, pinned/unpinned, renamed
+  // in place, exported as PDF, and deleted on a second press. When searching, queries the server's
+  // full-text search endpoint (/api/conversations/search) so message contents are matched too.
   import Icon from '../Icon.svelte';
   import { timeMs, type ConversationSummary } from '../../lib/agent';
   import { agentApi } from '../../lib/agentApi';
@@ -25,13 +27,65 @@
   let downloading = $state('');
   let exportError = $state('');
 
+  // Per-chatter pinned conversation ids loaded from /api/conversations/pins.
+  let pinnedIds = $state<Set<string>>(new Set());
+  let pinSeq = 0;
+
+  $effect(() => {
+    const chatter = prefs.profileName;
+    const seq = ++pinSeq;
+    agentApi
+      .conversationPins(chatter)
+      .then((res) => {
+        if (seq !== pinSeq) return;
+        pinnedIds = new Set(res.pinned);
+      })
+      .catch(() => {
+        if (seq !== pinSeq) return;
+        pinnedIds = new Set();
+      });
+  });
+
+  // Server-side full-text search results (debounced ~200 ms) when query is non-empty.
+  let searchResults = $state<ConversationSummary[] | null>(null);
+  let searchSeq = 0;
+
+  $effect(() => {
+    const trimmed = query.trim();
+    const chatter = prefs.profileName;
+    if (!trimmed) {
+      searchSeq++;
+      searchResults = null;
+      return;
+    }
+    const seq = ++searchSeq;
+    const timer = setTimeout(() => {
+      agentApi
+        .searchConversations(trimmed, chatter)
+        .then((list) => {
+          if (seq !== searchSeq) return;
+          searchResults = list;
+        })
+        .catch(() => {
+          if (seq !== searchSeq) return;
+          // Fall back to client-side title filtering if an older server lacks /search.
+          searchResults = null;
+        });
+    }, 200);
+    return () => clearTimeout(timer);
+  });
+
   // Once a minute is enough for the day groups and the times beside each entry.
   let now = $derived(clock.minute);
   let effectiveFilter = $derived<ProfileFilter>(prefs.effectiveProfileFilter);
+  let sourceList = $derived(query.trim() && searchResults !== null ? searchResults : agent.conversations);
   let filtered = $derived(
-    agent.conversations.filter((c) => matchesProfileFilter(c, effectiveFilter, prefs.profileName)),
+    sourceList.filter((c) => matchesProfileFilter(c, effectiveFilter, prefs.profileName)),
   );
-  let groups = $derived(groupConversations(filtered, agent.workspaces, now, query));
+  // When showing server full-text results, pass empty query so body-only matches aren't filtered out by title.
+  let groups = $derived(
+    groupConversations(filtered, agent.workspaces, now, searchResults !== null ? '' : query, pinnedIds),
+  );
   let filterLabel = $derived(
     effectiveFilter === 'mine' ? prefs.profileName : effectiveFilter === 'all' ? '' : effectiveFilter,
   );
@@ -45,6 +99,24 @@
     renaming = '';
     if (title) await agent.rename(id, title);
   }
+  async function togglePin(e: MouseEvent, id: string) {
+    e.preventDefault();
+    e.stopPropagation();
+    const nextPinned = !pinnedIds.has(id);
+    const optimistic = new Set(pinnedIds);
+    if (nextPinned) optimistic.add(id);
+    else optimistic.delete(id);
+    pinnedIds = optimistic;
+    try {
+      const res = await agentApi.setConversationPinned(id, prefs.profileName, nextPinned);
+      pinnedIds = new Set(res.pinned_ids);
+    } catch {
+      const reverted = new Set(pinnedIds);
+      if (nextPinned) reverted.delete(id);
+      else reverted.add(id);
+      pinnedIds = reverted;
+    }
+  }
   async function remove(id: string) {
     if (confirmDelete !== id) {
       confirmDelete = id;
@@ -52,6 +124,11 @@
     }
     confirmDelete = '';
     await agent.remove(id);
+    if (pinnedIds.has(id)) {
+      const next = new Set(pinnedIds);
+      next.delete(id);
+      pinnedIds = next;
+    }
   }
   async function downloadPdf(e: MouseEvent, c: ConversationSummary) {
     e.preventDefault();
@@ -104,10 +181,11 @@
   {#each groups as g (g.key)}
     <div class="group" role="presentation">
       <h2 class="group-title" title={g.workspace?.path}>
-        {#if g.workspace}<Icon name="folder" size={14} />{g.workspace.name}{:else}{t(`date.${g.bucket}`)}{/if}
+        {#if g.pinned}<Icon name="pin" size={13} />{t('date.pinned')}{:else if g.workspace}<Icon name="folder" size={14} />{g.workspace.name}{:else}{t(`date.${g.bucket}`)}{/if}
       </h2>
       {#each g.items as c (c.id)}
-        <div class="conv" role="listitem" class:open={isOpen(c.id)}>
+        {@const isPinned = pinnedIds.has(c.id)}
+        <div class="conv" role="listitem" class:open={isOpen(c.id)} class:pinned={isPinned}>
           {#if renaming === c.id}
             <form
               class="rename"
@@ -122,7 +200,15 @@
             </form>
           {:else}
             <a class="entry" href={conversationHref(c.id)} onclick={onNavigate} aria-current={isOpen(c.id) ? 'page' : undefined}>
-              <span class="title">{c.title || t('conversation.untitled')}</span>
+              <span class="entry-main">
+                <span class="title-line">
+                  {#if isPinned}<span class="pin-mark" aria-hidden="true"><Icon name="pin" size={12} /></span>{/if}
+                  <span class="title">{c.title || t('conversation.untitled')}</span>
+                </span>
+                {#if c.match_snippet}
+                  <span class="snippet muted">{c.match_snippet}</span>
+                {/if}
+              </span>
               {#if c.state === 'running'}
                 <span class="writing" title={t('state.running')}></span><span class="visually-hidden">{t('state.running')}</span>
               {:else if c.state === 'waiting'}
@@ -138,6 +224,15 @@
                 <button type="button" class="small danger" onclick={() => remove(c.id)}>{t('action.delete')}</button>
                 <button type="button" class="small" onclick={() => (confirmDelete = '')}>{t('action.keep')}</button>
               {:else}
+                <button
+                  type="button"
+                  class="ghost icon tiny"
+                  class:active-pin={isPinned}
+                  title={isPinned ? t('conversation.unpin') : t('conversation.pin')}
+                  aria-label="{isPinned ? t('conversation.unpin') : t('conversation.pin')}: {c.title}"
+                  aria-pressed={isPinned}
+                  onclick={(e) => togglePin(e, c.id)}
+                ><Icon name="pin" size={15} /></button>
                 <button type="button" class="ghost icon tiny" title={t('conversation.rename')} aria-label="{t('conversation.rename')}: {c.title}" onclick={() => startRename(c)}><Icon name="edit" size={15} /></button>
                 <button type="button" class="ghost icon tiny" title={t('conversation.downloadPdf')} aria-label="{t('conversation.downloadPdf')}: {c.title}" disabled={downloading === c.id} onclick={(e) => downloadPdf(e, c)}><Icon name="download" size={15} /></button>
                 <button type="button" class="ghost icon tiny" title={t('action.delete')} aria-label="{t('action.delete')}: {c.title}" onclick={() => remove(c.id)}><Icon name="trash" size={15} /></button>
@@ -174,7 +269,7 @@
   }
   .list.page .entry {
     min-height: 2.75rem;
-    padding: 0 var(--s3);
+    padding: var(--s1) var(--s3);
   }
   .list.page .row-actions {
     padding-right: var(--s2);
@@ -219,15 +314,40 @@
     flex: 1;
     min-width: 0;
     min-height: 2.25rem;
-    padding: 0 var(--s2);
+    padding: 0.25rem var(--s2);
     border-radius: var(--radius);
     color: var(--text);
     text-decoration: none;
     font-size: var(--fs-md);
   }
+  .entry-main {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    gap: 1px;
+  }
+  .title-line {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+  .pin-mark {
+    flex: none;
+    display: inline-flex;
+    color: var(--accent);
+    opacity: 0.85;
+  }
   .title {
     flex: 1;
     min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .snippet {
+    font-size: var(--fs-xs);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -243,6 +363,7 @@
   }
   .when {
     font-size: var(--fs-xs);
+    flex: none;
   }
   .row-actions {
     display: none;
@@ -260,6 +381,9 @@
   button.tiny {
     width: 1.75rem;
     min-height: 1.75rem;
+  }
+  button.active-pin {
+    color: var(--accent);
   }
   .rename {
     flex: 1;

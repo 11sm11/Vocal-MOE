@@ -292,6 +292,54 @@ void register_conversation_routes(httplib::Server & svr, const AgentRouteDeps & 
                        conversation_audience(c));
         send_json(res, c);
     });
+    svr.Get("/api/conversations/search", [&d](const httplib::Request & req, httplib::Response & res) {
+        const std::string q = req.has_param("q") ? req.get_param_value("q") : "";
+        const std::string chatter = req.has_param("chatter") ? req.get_param_value("chatter") : "";
+        json list = d.store->search_conversations(q, chatter);
+        if (chat_tier_request() && list.is_array()) {
+            json kept = json::array();
+            for (json & c : list)
+                if (!chat_hidden(c)) kept.push_back(std::move(c));
+            list = std::move(kept);
+        }
+        send_json(res, list);
+    });
+    svr.Get("/api/conversations/pins", [&d](const httplib::Request & req, httplib::Response & res) {
+        const std::string chatter = req.has_param("chatter") ? req.get_param_value("chatter") : "";
+        const std::vector<std::string> ids = d.store->pinned_conversations(chatter);
+        json filtered = json::array();
+        for (const std::string & id : ids) {
+            if (chat_hidden_id(d, id)) continue;
+            filtered.push_back(id);
+        }
+        send_json(res, json{{"chatter", agent::normalize_chatter_name(chatter)}, {"pinned", filtered}});
+    });
+    svr.Put(R"(/api/conversations/([^/]+)/pin)", [&d](const httplib::Request & req, httplib::Response & res) {
+        const std::string id = req.matches[1].str();
+        if (chat_hidden_id(d, id)) return refuse_chat_tier(res);
+        json body;
+        if (!parse_body(req, res, body)) return;
+        if (!body.is_object() || !body.contains("pinned") || !body["pinned"].is_boolean())
+            return send_error(res, 400, "pinned (boolean) is required", "invalid_request");
+        std::string chatter;
+        if (body.contains("chatter")) {
+            if (!body["chatter"].is_string()) return send_error(res, 400, "chatter must be a string", "invalid_request");
+            chatter = body["chatter"].get<std::string>();
+        }
+        const bool pinned = body["pinned"].get<bool>();
+        std::vector<std::string> pins;
+        if (!d.store->set_conversation_pinned(chatter, id, pinned, pins))
+            return send_error(res, 404, "no such conversation", "not_found");
+        json filtered = json::array();
+        for (const std::string & pid : pins) {
+            if (chat_hidden_id(d, pid)) continue;
+            filtered.push_back(pid);
+        }
+        send_json(res, json{{"id", id},
+                            {"chatter", agent::normalize_chatter_name(chatter)},
+                            {"pinned", pinned},
+                            {"pinned_ids", filtered}});
+    });
     svr.Get(R"(/api/conversations/([^/]+))", [&d](const httplib::Request & req, httplib::Response & res) {
         json c;
         if (!d.agent->conversation(req.matches[1].str(), c))
@@ -371,6 +419,138 @@ void register_conversation_routes(httplib::Server & svr, const AgentRouteDeps & 
     // Household (family) facts and per-chatter memories, kept on this host so every device shares
     // them. Open to the chat password too (access.cpp): a family member chatting from a phone reads
     // and edits them.
+    // MCP-backed memories (e.g. agent-mem): when a connected MCP server exposes memory_list and
+    // memory_write, the Memories dialog reads and updates it directly; otherwise the UI falls back
+    // to the built-in file memories (/api/memories).
+    struct MemoryMcpTarget {
+        std::string server;
+        bool has_namespaces = false;
+        bool has_delete = false;
+        bool has_forget = false;
+    };
+    const auto find_memory_mcp = [&d](MemoryMcpTarget & out) -> bool {
+        if (!d.mcp || d.mcp->empty()) return false;
+        const std::vector<McpTool> tools = d.mcp->tools();
+        std::map<std::string, std::map<std::string, bool>> by_server;
+        for (const McpTool & t : tools) by_server[t.server][t.name] = true;
+        for (const auto & [srv, names] : by_server) {
+            if (names.count("memory_list") && names.count("memory_write")) {
+                out.server = srv;
+                out.has_namespaces = names.count("memory_namespaces") > 0;
+                out.has_delete = names.count("memory_delete") > 0;
+                out.has_forget = names.count("memory_forget") > 0;
+                return true;
+            }
+        }
+        return false;
+    };
+    svr.Get("/api/memories/mcp", [&d, find_memory_mcp](const httplib::Request & req, httplib::Response & res) {
+        MemoryMcpTarget target;
+        if (!find_memory_mcp(target)) {
+            send_json(res, json{{"available", false}});
+            return;
+        }
+        json namespaces = json::array();
+        if (target.has_namespaces) {
+            std::string ns_text;
+            if (d.mcp->call(target.server, "memory_namespaces", json::object(), ns_text)) {
+                json parsed = json::parse(ns_text, nullptr, false);
+                if (parsed.is_array()) namespaces = std::move(parsed);
+            }
+        }
+        json list_args{{"limit", 200}};
+        if (req.has_param("ns")) {
+            const std::string ns = req.get_param_value("ns");
+            if (!ns.empty()) list_args["ns"] = ns;
+        }
+        std::string list_text;
+        if (!d.mcp->call(target.server, "memory_list", list_args, list_text)) {
+            send_json(res, json{{"available", false}, {"error", list_text}});
+            return;
+        }
+        json entries = json::parse(list_text, nullptr, false);
+        if (!entries.is_array()) {
+            send_json(res, json{{"available", false}, {"error", "invalid memory_list response"}});
+            return;
+        }
+        send_json(res, json{{"available", true},
+                            {"server", target.server},
+                            {"namespaces", namespaces},
+                            {"entries", entries}});
+    });
+    svr.Post("/api/memories/mcp", [&d, find_memory_mcp](const httplib::Request & req, httplib::Response & res) {
+        MemoryMcpTarget target;
+        if (!find_memory_mcp(target))
+            return send_error(res, 404, "no memory MCP server connected", "no_memory_mcp");
+        json body;
+        if (!parse_body(req, res, body)) return;
+        if (!body.is_object() || !body.contains("content") || !body["content"].is_string())
+            return send_error(res, 400, "content (string) is required", "invalid_request");
+        const std::string content = body["content"].get<std::string>();
+        if (content.empty()) return send_error(res, 400, "content must not be empty", "invalid_request");
+        json args{{"content", content}};
+        if (body.contains("ns") && body["ns"].is_string() && !body["ns"].get<std::string>().empty())
+            args["ns"] = body["ns"].get<std::string>();
+        std::string key;
+        if (body.contains("key") && body["key"].is_string() && !body["key"].get<std::string>().empty()) {
+            key = body["key"].get<std::string>();
+            args["key"] = key;
+        }
+        if (body.contains("tags") && body["tags"].is_array()) args["tags"] = body["tags"];
+        std::string text;
+        if (!d.mcp->call(target.server, "memory_write", args, text))
+            return send_error(res, 502, text.empty() ? "memory_write failed" : text, "mcp_error");
+        // When editing an unkeyed entry, replace_id removes the old row after the new one is saved.
+        if (key.empty() && target.has_delete && body.contains("replace_id") && body["replace_id"].is_number_integer()) {
+            const int64_t rid = body["replace_id"].get<int64_t>();
+            if (rid > 0) {
+                std::string del_text;
+                d.mcp->call(target.server, "memory_delete", json{{"id", rid}}, del_text);
+            }
+        }
+        json parsed = json::parse(text, nullptr, false);
+        send_json(res, json{{"ok", true}, {"entry", parsed.is_discarded() ? json(text) : parsed}});
+    });
+    svr.Delete("/api/memories/mcp", [&d, find_memory_mcp](const httplib::Request & req, httplib::Response & res) {
+        MemoryMcpTarget target;
+        if (!find_memory_mcp(target))
+            return send_error(res, 404, "no memory MCP server connected", "no_memory_mcp");
+        if (req.has_param("id")) {
+            if (!target.has_delete)
+                return send_error(res, 400, "memory_delete is not supported by this MCP server", "unsupported");
+            const std::string raw_id = req.get_param_value("id");
+            int64_t id = 0;
+            try {
+                size_t used = 0;
+                id = std::stoll(raw_id, &used);
+                if (used != raw_id.size() || id <= 0)
+                    return send_error(res, 400, "id must be a positive integer", "invalid_request");
+            } catch (...) {
+                return send_error(res, 400, "id must be a positive integer", "invalid_request");
+            }
+            std::string text;
+            if (!d.mcp->call(target.server, "memory_delete", json{{"id", id}}, text))
+                return send_error(res, 502, text.empty() ? "memory_delete failed" : text, "mcp_error");
+            json parsed = json::parse(text, nullptr, false);
+            send_json(res, json{{"ok", true}, {"result", parsed.is_discarded() ? json(text) : parsed}});
+            return;
+        }
+        if (req.has_param("key")) {
+            if (!target.has_forget)
+                return send_error(res, 400, "memory_forget is not supported by this MCP server", "unsupported");
+            const std::string key = req.get_param_value("key");
+            const std::string ns = req.has_param("ns") && !req.get_param_value("ns").empty()
+                                       ? req.get_param_value("ns")
+                                       : "default";
+            std::string text;
+            if (!d.mcp->call(target.server, "memory_forget", json{{"key", key}, {"ns", ns}}, text))
+                return send_error(res, 502, text.empty() ? "memory_forget failed" : text, "mcp_error");
+            json parsed = json::parse(text, nullptr, false);
+            send_json(res, json{{"ok", true}, {"result", parsed.is_discarded() ? json(text) : parsed}});
+            return;
+        }
+        send_error(res, 400, "id or key query parameter is required", "invalid_request");
+    });
     svr.Get("/api/memories", [&d](const httplib::Request &, httplib::Response & res) {
         send_json(res, d.store->memories());
     });

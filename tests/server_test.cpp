@@ -1763,6 +1763,15 @@ static void access_tests() {
         }
         check(check_access(both, with("DELETE", "/api/memories", "family")).status == 403,
               "the chat password cannot DELETE /api/memories");
+        for (const auto & [m, path] : {std::pair{"GET", "/api/memories/mcp"},
+                                      std::pair{"POST", "/api/memories/mcp"},
+                                      std::pair{"DELETE", "/api/memories/mcp"},
+                                      std::pair{"GET", "/api/conversations/search"},
+                                      std::pair{"GET", "/api/conversations/pins"},
+                                      std::pair{"PUT", "/api/conversations/c1/pin"}}) {
+            const AccessDecision d = check_access(both, with(m, path, "family"));
+            check(d.allowed() && chat_tier_request(), std::string("the chat password opens ") + m + " " + path);
+        }
         check(check_access(both, with("GET", "/api/info", "wrong")).status == 401, "a wrong password or key is 401");
         check(check_access(both, with("GET", "/api/info", nullptr)).status == 401, "no password or key is 401");
         check(check_access(both, with("GET", "/api/models", "wrong")).status == 401, "a wrong key on an admin route is 401");

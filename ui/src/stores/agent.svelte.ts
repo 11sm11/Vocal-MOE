@@ -17,7 +17,7 @@ import {
   type Workspace,
 } from '../lib/agent';
 import { ContextTracker } from '../lib/liveContext';
-import { BUSY_STATES, applyAgentEvent, lastUserItem, truncateFrom, upsertItem, upsertSummary, sortNewest, type AnswerFigures } from '../lib/items';
+import { BUSY_STATES, applyAgentEvent, applyEdit, lastUserItem, upsertItem, upsertSummary, sortNewest, type AnswerFigures } from '../lib/items';
 import { LEGACY_INDEX_KEY, importLegacy } from '../lib/legacyImport';
 import { browserStorage, readKey } from '../lib/storage';
 import type { SseEvent } from '../lib/sse';
@@ -357,9 +357,11 @@ class AgentStore {
     if (!id || (!text.trim() && !images?.length)) return false;
     this.clearError();
     try {
-      await agentApi.edit(id, itemId, text.trim(), images);
-      this.items = truncateFrom(this.items, itemId);
-      if (this.current) this.current = { ...this.current, state: 'running' };
+      const r = await agentApi.edit(id, itemId, text.trim(), images);
+      if (id === this.currentId) {
+        this.items = applyEdit(this.items, itemId, r.item);
+        if (this.current) this.current = { ...this.current, state: 'running' };
+      }
       return true;
     } catch (e) {
       this.fail(e);

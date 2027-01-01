@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ema, mibPerSec, pushSample, sparklinePoints, tokPerSec, wallShare } from './metrics';
+import { ema, mibPerSec, pushSample, sidebarTokRate, sparklinePoints, tokPerSec, wallShare } from './metrics';
 
 describe('rates', () => {
   it('tok/s is 1000 / wall_ms', () => {
@@ -58,5 +58,16 @@ describe('sparklinePoints', () => {
   it('handles empty and single-sample series', () => {
     expect(sparklinePoints([], 100, 20)).toBe('');
     expect(sparklinePoints([5], 100, 20)).toBe('100,0');
+  });
+});
+
+describe('sidebarTokRate', () => {
+  it('shows live tok/s while generating, holds finished average tok/s when done, and returns null before any response', () => {
+    expect(sidebarTokRate(false, null, null)).toBeNull();
+    expect(sidebarTokRate(true, null, 24.5)).toBeNull();
+    expect(sidebarTokRate(true, 31.2, 24.5)).toBe(31.2);
+    expect(sidebarTokRate(false, 31.2, 28.7)).toBe(28.7);
+    expect(sidebarTokRate(false, null, 28.7)).toBe(28.7);
+    expect(sidebarTokRate(false, null, 0)).toBeNull();
   });
 });

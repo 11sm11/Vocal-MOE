@@ -63,6 +63,17 @@ public:
     // {id, title, workspace, mode, route, agent, acp_session?, state, created, updated, task, items}
     // Summaries without items, newest first.
     json list_conversations() const;
+    // Case-insensitive substring search across conversation titles and user/assistant message text.
+    // Returns matching summaries (with optional `match_snippet` when matched in message text and
+    // `pinned` when `chatter` is given), pinned first then newest first.
+    json search_conversations(const std::string & query, const std::string & chatter = "") const;
+    // Per-chatter pinned conversation ids (matched case-insensitively on normalized chatter name).
+    std::vector<std::string> pinned_conversations(const std::string & chatter) const;
+    // Pins or unpins `id` for `chatter`. False when `id` does not exist; `out` receives the updated list.
+    bool set_conversation_pinned(const std::string & chatter,
+                                 const std::string & id,
+                                 bool pinned,
+                                 std::vector<std::string> & out);
     bool conversation(const std::string & id, json & out) const;
     // conversation_reaches() of a conversation, read in place (no copy: asked on every streamed
     // token). False when there is no such conversation.
@@ -133,6 +144,7 @@ private:
     std::map<std::string, std::string> keys_; // provider id -> key
     json system_prompts_ = json{{"default_text", ""}, {"presets", json::array()}};
     json memories_ = json{{"household", ""}, {"chatters", json::object()}};
+    std::map<std::string, std::vector<std::string>> pins_; // lowercased normalized chatter -> conversation ids
 };
 
 } // namespace bmoe::server::agent

@@ -51,3 +51,17 @@ export function sparklinePoints(values: readonly number[], width: number, height
 function round(n: number): number {
   return Math.round(n * 10) / 10;
 }
+
+/**
+ * Rate shown beside the sidebar mini tok/s sparkline: live EMA while generating, or the finished
+ * response's average tok/s once done (null only before any response has been measured on this load).
+ */
+export function sidebarTokRate(
+  generating: boolean,
+  liveTokS: number | null,
+  lastDoneTokS: number | null,
+): number | null {
+  if (generating) return liveTokS !== null && Number.isFinite(liveTokS) ? liveTokS : null;
+  if (lastDoneTokS !== null && Number.isFinite(lastDoneTokS) && lastDoneTokS > 0) return lastDoneTokS;
+  return null;
+}

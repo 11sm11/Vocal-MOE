@@ -318,6 +318,10 @@ class ServerStore {
     }
     // A new session runs a plan of its own (an auto load's, or the settings as they were).
     const opened = d.state === 'ready' && d.model !== null && (before?.model?.path !== d.model.path || before?.model?.load_s !== d.model.load_s);
+    if (d.state === 'empty' || opened) {
+      this.lastDone = null;
+      this.metrics = emptyMetrics();
+    }
     if (opened) this.refreshPlan();
   }
 

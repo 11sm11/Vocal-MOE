@@ -543,6 +543,7 @@ int wire_app(App & app, const Options & o, const StartPaths & paths, bool load_b
     app.agent_routes.store = app.agent_store.get();
     app.agent_routes.host = &app.host;
     app.agent_routes.bus = &app.bus;
+    app.agent_routes.mcp = app.mcp.get();
     app.agent_routes.user_skills_dir = (fs::u8path(data_dir) / "skills").u8string();
     app.agent_routes.mcp_config_path = mcp_config_path;
     app.agent_routes.reload_mcp = [&app, load_mcp_servers, mcp_config_path]() -> json {

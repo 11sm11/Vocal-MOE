@@ -16,6 +16,7 @@ class Prefs {
   theme = $state<Theme>(readTheme(readKey('bmoe.theme')));
   textScale = $state<number>(((v) => (TEXT_SCALES.includes(v as never) ? v : 1))(Number(readKey('bmoe.textScale'))));
   sidebarCollapsed = $state(readKey('bmoe.sidebar') === 'collapsed');
+  wideChat = $state(readKey('bmoe.wideChat') === 'wide');
   previewWidth = $state<number>(((v) => (v >= PREVIEW_MIN && v <= PREVIEW_MAX ? v : 520))(Number(readKey('bmoe.previewWidth'))));
   /** Per-device person name for shared family hosts; '' when unset. */
   profileName = $state<string>(normalizeProfileName(readKey('bmoe.profileName') ?? ''));
@@ -40,6 +41,10 @@ class Prefs {
   setSidebarCollapsed(v: boolean): void {
     this.sidebarCollapsed = v;
     writeKey('bmoe.sidebar', v ? 'collapsed' : 'open');
+  }
+  setWideChat(v: boolean): void {
+    this.wideChat = v;
+    writeKey('bmoe.wideChat', v ? 'wide' : 'standard');
   }
   setPreviewWidth(v: number): void {
     this.previewWidth = Math.round(Math.min(PREVIEW_MAX, Math.max(PREVIEW_MIN, v)));

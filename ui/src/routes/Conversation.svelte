@@ -21,6 +21,7 @@
   import { blocks, latestFile } from '../lib/items';
   import { LOGO } from '../lib/logo';
   import { agent } from '../stores/agent.svelte';
+  import { prefs } from '../stores/prefs.svelte';
   import { preview, BROWSER_DOCK_MIN_WIDTH } from '../stores/preview.svelte';
   import { t, tp } from '../lib/text';
   import { server } from '../stores/server.svelte';
@@ -117,12 +118,20 @@
 
 <SystemPrompt bind:open={showSystem} />
 
-<div class="conversation">
+<div class="conversation" class:wide={prefs.wideChat}>
   <header class="head">
     <h1 title={title}>{title}</h1>
     {#if ws}<span class="badge" title={ws.path}><Icon name="folder" size={13} />{ws.name}</span>{/if}
     {#if agent.current && agent.mode !== 'ask'}<span class="badge {agent.mode === 'full' ? 'warn' : ''}">{t(`mode.${agent.mode}`)}</span>{/if}
     <span class="spacer"></span>
+    <button
+      type="button"
+      class="ghost icon small"
+      title={prefs.wideChat ? t('chat.width.standard') : t('chat.width.wide')}
+      aria-label={prefs.wideChat ? t('chat.width.standard') : t('chat.width.wide')}
+      aria-pressed={prefs.wideChat}
+      onclick={() => prefs.setWideChat(!prefs.wideChat)}
+    ><Icon name={prefs.wideChat ? 'narrow' : 'wide'} size={15} /></button>
     <button type="button" class="ghost small" onclick={() => (showSystem = true)}>{t('system.show')}</button>
     <a class="button small context-box figure" href={keyHref('plan', contextKey)} title={contextTitle} aria-label={contextText + '. ' + contextTitle}>{contextText}</a>
     {#if file && (!preview.open || (preview.browserDocked && !preview.browserMinimized && windowWidth >= BROWSER_DOCK_MIN_WIDTH))}
@@ -310,6 +319,9 @@
     max-width: 48rem;
     margin: 0 auto;
     padding: 0 var(--s4);
+  }
+  .conversation.wide .column {
+    max-width: 100%;
   }
   .log .column {
     display: flex;

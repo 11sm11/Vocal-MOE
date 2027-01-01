@@ -35,7 +35,14 @@ import {
 } from './agent';
 import { isObject } from './guards';
 import { isSavedSystemPrompts, type SavedSystemPrompts } from './systemPrompts';
-import { isMemories, type Memories, type MemoriesUpdate } from './memories';
+import {
+  isMcpMemoriesResponse,
+  isMemories,
+  type McpMemoriesResponse,
+  type McpMemoryWrite,
+  type Memories,
+  type MemoriesUpdate,
+} from './memories';
 
 const seg = encodeURIComponent;
 
@@ -79,6 +86,29 @@ export const agentApi = {
   removeWorkspace: (id: string) => request<unknown>('DELETE', `api/workspaces/${seg(id)}`),
 
   conversations: () => request<ConversationSummary[]>('GET', 'api/conversations', undefined, isConversationList),
+  searchConversations: (query: string, chatter = '') => {
+    const qs = new URLSearchParams({ q: query });
+    if (chatter.trim()) qs.set('chatter', chatter.trim());
+    return request<ConversationSummary[]>('GET', `api/conversations/search?${qs.toString()}`, undefined, isConversationList);
+  },
+  conversationPins: (chatter = '') => {
+    const qs = chatter.trim() ? `?chatter=${seg(chatter.trim())}` : '';
+    return request<{ chatter: string; pinned: string[] }>(
+      'GET',
+      `api/conversations/pins${qs}`,
+      undefined,
+      (v): v is { chatter: string; pinned: string[] } =>
+        isObject(v) && Array.isArray(v.pinned) && v.pinned.every((x) => typeof x === 'string'),
+    );
+  },
+  setConversationPinned: (id: string, chatter: string, pinned: boolean) =>
+    request<{ id: string; pinned: boolean; pinned_ids: string[] }>(
+      'PUT',
+      `api/conversations/${seg(id)}/pin`,
+      { chatter, pinned },
+      (v): v is { id: string; pinned: boolean; pinned_ids: string[] } =>
+        isObject(v) && typeof v.pinned === 'boolean' && Array.isArray(v.pinned_ids),
+    ),
   createConversation: (body: NewConversation) =>
     request<ConversationSummary>('POST', 'api/conversations', body, isConversationSummary),
   conversation: (id: string) => request<Conversation>('GET', `api/conversations/${seg(id)}`, undefined, isConversation),
@@ -96,11 +126,16 @@ export const agentApi = {
       (v): v is { item: Item } => isObject(v) && isItem(v.item),
     ),
   edit: (id: string, item: string, text: string, images?: string[]) =>
-    request<unknown>('POST', `api/conversations/${seg(id)}/edit`, {
-      item,
-      text,
-      ...(images && images.length ? { images } : {}),
-    }),
+    request<{ item: Item }>(
+      'POST',
+      `api/conversations/${seg(id)}/edit`,
+      {
+        item,
+        text,
+        ...(images && images.length ? { images } : {}),
+      },
+      (v): v is { item: Item } => isObject(v) && isItem(v.item),
+    ),
   approval: (id: string, item: string, decision: 'approve' | 'deny') =>
     request<unknown>('POST', `api/conversations/${seg(id)}/approval`, { item, decision }),
   stop: (id: string) => request<unknown>('POST', `api/conversations/${seg(id)}/stop`),
@@ -124,6 +159,17 @@ export const agentApi = {
   memories: () => request<Memories>('GET', 'api/memories', undefined, isMemories),
   /** Changes only the fields given; answers with the full updated memories. */
   saveMemories: (body: MemoriesUpdate) => request<Memories>('PUT', 'api/memories', body, isMemories),
+  mcpMemories: (ns?: string) =>
+    request<McpMemoriesResponse>(
+      'GET',
+      ns ? `api/memories/mcp?ns=${seg(ns)}` : 'api/memories/mcp',
+      undefined,
+      isMcpMemoriesResponse,
+    ),
+  writeMcpMemory: (body: McpMemoryWrite) => request<{ ok: boolean; entry?: unknown }>('POST', 'api/memories/mcp', body),
+  deleteMcpMemory: (id: number) => request<{ ok: boolean }>('DELETE', `api/memories/mcp?id=${seg(String(id))}`),
+  forgetMcpMemory: (ns: string, key: string) =>
+    request<{ ok: boolean }>('DELETE', `api/memories/mcp?ns=${seg(ns)}&key=${seg(key)}`),
 
   skills: () => request<Skill[]>('GET', 'api/skills', undefined, isListOf<Skill>(isSkill)),
   createSkill: (s: { name: string; description: string; body: string }) => request<unknown>('POST', 'api/skills', s),

@@ -2718,6 +2718,164 @@ static void browser_save_image_feedback_tests() {
     check(images(r).empty() && tool_seen, "browser_save_image: without a projector, the tool result stays text only");
 }
 
+
+static void search_and_pin_tests() {
+    TempDir td("search-pins");
+    const std::string dir = td.path.u8string();
+    AgentStore store(dir);
+    check(store.load().empty(), "search/pins: empty load has no warnings");
+
+    json c1 = store.create_conversation({
+        {"title", "Alex · Morning plans"},
+        {"items", json::array({
+            {{"id", "u1"}, {"kind", "user"}, {"text", "Let's brew some Ethiopian pour-over coffee today."}},
+            {{"id", "a1"}, {"kind", "assistant"}, {"text", "Sounds great! A medium-fine grind works best."}},
+        })},
+    });
+    json c2 = store.create_conversation({
+        {"title", "Casey · Weekend trip"},
+        {"items", json::array({
+            {{"id", "u2"}, {"kind", "user"}, {"text", "Pack hiking boots for the mountain trail."}},
+            {{"id", "a2"}, {"kind", "assistant"}, {"text", "Don't forget a rain jacket and coffee thermos."}},
+        })},
+    });
+    json c3 = store.create_conversation({
+        {"title", "Alex · Quiet afternoon"},
+        {"items", json::array({
+            {{"id", "u3"}, {"kind", "user"}, {"text", "Just reading a book."}},
+        })},
+    });
+    const std::string id1 = c1["id"].get<std::string>();
+    const std::string id2 = c2["id"].get<std::string>();
+    const std::string id3 = c3["id"].get<std::string>();
+
+    // Full-text search inside message bodies (case-insensitive) + match_snippet
+    json hits = store.search_conversations("ETHIOPIAN");
+    check(hits.is_array() && hits.size() == 1 && hits[0]["id"] == id1 &&
+              hits[0].contains("match_snippet") &&
+              hits[0]["match_snippet"].get<std::string>().find("Ethiopian") != std::string::npos,
+          "search_conversations matches inside user message text and returns match_snippet");
+
+    json assistant_hits = store.search_conversations("thermos");
+    check(assistant_hits.is_array() && assistant_hits.size() == 1 && assistant_hits[0]["id"] == id2 &&
+              assistant_hits[0].contains("match_snippet"),
+          "search_conversations matches inside assistant message text");
+
+    // Per-chatter pin isolation
+    std::vector<std::string> pins;
+    check(store.set_conversation_pinned("Alex", id1, true, pins) && pins == std::vector<std::string>{id1},
+          "Alex pins c1");
+    check(store.pinned_conversations("alex") == std::vector<std::string>{id1},
+          "pin lookup is case-insensitive on chatter name");
+    check(store.pinned_conversations("Casey").empty(),
+          "Alex's pin does not pin the conversation for Casey");
+    check(store.set_conversation_pinned("Casey", id2, true, pins) && pins == std::vector<std::string>{id2},
+          "Casey pins c2 independently");
+
+    // Pinned-first sorting in search results
+    json coffee_alex = store.search_conversations("coffee", "Alex");
+    check(coffee_alex.size() == 2 && coffee_alex[0]["id"] == id1 && coffee_alex[0]["pinned"] == true &&
+              coffee_alex[1]["id"] == id2 && coffee_alex[1]["pinned"] == false,
+          "search_conversations sorts Alex's pinned conversation first");
+    json coffee_casey = store.search_conversations("coffee", "Casey");
+    check(coffee_casey.size() == 2 && coffee_casey[0]["id"] == id2 && coffee_casey[0]["pinned"] == true &&
+              coffee_casey[1]["id"] == id1 && coffee_casey[1]["pinned"] == false,
+          "search_conversations sorts Casey's pinned conversation first");
+
+    // Persistence across reload
+    AgentStore reloaded(dir);
+    check(reloaded.load().empty(), "reloading store with chatter_pins.json has no warnings");
+    check(reloaded.pinned_conversations("Alex") == std::vector<std::string>{id1},
+          "Alex's pins survive reload");
+    check(reloaded.pinned_conversations("Casey") == std::vector<std::string>{id2},
+          "Casey's pins survive reload");
+
+    // Removing a conversation prunes it from pins
+    check(reloaded.remove_conversation(id1), "removing pinned conversation succeeds");
+    check(reloaded.pinned_conversations("Alex").empty(), "removed conversation is pruned from pins");
+    check(!reloaded.set_conversation_pinned("Alex", "c_missing", true, pins),
+          "pinning a nonexistent conversation returns false");
+}
+
+static void memory_mcp_tests() {
+    // Verify McpHub discovery and calling of agent-mem compatible tools (memory_namespaces,
+    // memory_list, memory_write, memory_forget, memory_delete).
+    McpServerConfig cfg;
+    cfg.name = "agent-mem";
+    cfg.command = {"fake-agent-mem"};
+    json rows = json::array({
+        {{"id", 1}, {"ns", "household"}, {"key", "wifi"}, {"version", 1}, {"content", "guest wifi"}},
+        {{"id", 2}, {"ns", "alex"}, {"key", nullptr}, {"version", 1}, {"content", "likes espresso"}},
+    });
+    int next_id = 3;
+    std::mutex m;
+    McpHub hub({cfg}, [&](const McpServerConfig &, std::string &) -> std::unique_ptr<JsonRpcTransport> {
+        return std::make_unique<FakeAcpAgent>([&](FakeAcpAgent & a, const json & msg) {
+            const std::string method = msg.value("method", "");
+            const json p = msg.value("params", json::object());
+            if (method == "initialize") {
+                a.reply(msg, {{"protocolVersion", k_mcp_protocol_version}, {"capabilities", {{"tools", json::object()}}}});
+            } else if (method == "tools/list") {
+                a.reply(msg, {{"tools",
+                               json::array({
+                                   {{"name", "memory_namespaces"}, {"description", "ns"}, {"inputSchema", {{"type", "object"}}}},
+                                   {{"name", "memory_list"}, {"description", "list"}, {"inputSchema", {{"type", "object"}}}},
+                                   {{"name", "memory_write"}, {"description", "write"}, {"inputSchema", {{"type", "object"}}}},
+                                   {{"name", "memory_forget"}, {"description", "forget"}, {"inputSchema", {{"type", "object"}}}},
+                                   {{"name", "memory_delete"}, {"description", "delete"}, {"inputSchema", {{"type", "object"}}}},
+                               })}});
+            } else if (method == "tools/call") {
+                std::lock_guard<std::mutex> lk(m);
+                const std::string tool = p.value("name", "");
+                const json args = p.value("arguments", json::object());
+                std::string payload;
+                if (tool == "memory_namespaces") {
+                    payload = json::array({{{"ns", "household"}, {"active", 1}}, {{"ns", "alex"}, {"active", 1}}}).dump();
+                } else if (tool == "memory_list") {
+                    payload = rows.dump();
+                } else if (tool == "memory_write") {
+                    json entry{{"id", next_id++},
+                               {"ns", args.value("ns", "default")},
+                               {"key", args.contains("key") ? args["key"] : json(nullptr)},
+                               {"version", 1},
+                               {"content", args.value("content", "")}};
+                    rows.push_back(entry);
+                    payload = entry.dump();
+                } else if (tool == "memory_delete") {
+                    const int64_t id = args.value("id", 0);
+                    json kept = json::array();
+                    int deleted = 0;
+                    for (const json & r : rows) {
+                        if (r.value("id", 0) == id) ++deleted;
+                        else kept.push_back(r);
+                    }
+                    rows = std::move(kept);
+                    payload = json{{"deleted", deleted}}.dump();
+                } else if (tool == "memory_forget") {
+                    payload = json{{"forged", 1}}.dump();
+                }
+                a.reply(msg, {{"content", json::array({{{"type", "text"}, {"text", payload}}})}});
+            }
+        });
+    });
+
+    const std::vector<McpTool> tools = hub.tools();
+    bool has_list = false, has_write = false;
+    for (const McpTool & t : tools) {
+        if (t.server == "agent-mem" && t.name == "memory_list") has_list = true;
+        if (t.server == "agent-mem" && t.name == "memory_write") has_write = true;
+    }
+    check(has_list && has_write, "McpHub discovers agent-mem memory_list and memory_write");
+
+    std::string out;
+    check(hub.call("agent-mem", "memory_write", {{"ns", "alex"}, {"content", "prefers tea"}, {"key", "drink"}}, out),
+          "McpHub calls memory_write");
+    check(hub.call("agent-mem", "memory_list", {{"limit", 50}}, out) && json::parse(out).size() == 3,
+          "McpHub memory_list reflects newly written entry");
+    check(hub.call("agent-mem", "memory_delete", {{"id", 2}}, out) && json::parse(out)["deleted"] == 1,
+          "McpHub calls memory_delete");
+}
+
 int main() {
     confinement_tests();
     classifier_tests();
@@ -2748,6 +2906,8 @@ int main() {
     browser_action_feedback_tests();
     browser_screenshot_pruning_tests();
     browser_save_image_feedback_tests();
+    search_and_pin_tests();
+    memory_mcp_tests();
     if (failures) {
         std::printf("\n%d check(s) FAILED\n", failures);
         return 1;

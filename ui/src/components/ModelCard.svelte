@@ -13,6 +13,7 @@
   import Icon from './Icon.svelte';
   import Moe from './Moe.svelte';
   import Sparkline from './Sparkline.svelte';
+  import { sidebarTokRate } from '../lib/metrics';
   import { api } from '../lib/api';
   import { prefillShare } from '../lib/agent';
   import { justEnded } from '../lib/ended.svelte';
@@ -49,6 +50,7 @@
   // Ready, Moe says what the model is at: the open conversation's message being read, an answer
   // being written, an approval waited for, an answer just done.
   const answered = justEnded(() => !!info?.generating, () => '', LOGO.motion.gladMs);
+  let displayTokS = $derived(sidebarTokRate(Boolean(info?.generating), server.metrics.tokS, server.lastDone?.tok_s ?? null));
   let mood = $derived.by((): LogoMood => {
     const m = engineMood(server.connected, info?.state);
     if (m !== 'idle') return m;
@@ -149,7 +151,7 @@
         <span class="toks">
           <span class="toks-head">
             <span class="lbl">{t('unit.tokPerSec')}</span>
-            <span class="val figure">{info?.generating && server.metrics.tokS !== null ? formatNum(server.metrics.tokS, 1) : '–'}</span>
+            <span class="val figure">{displayTokS !== null ? formatNum(displayTokS, 1) : '–'}</span>
           </span>
           <Sparkline values={server.metrics.tokHistory} label={t('metrics.speed.history')} width={120} height={18} compact />
         </span>

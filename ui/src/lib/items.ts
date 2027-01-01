@@ -69,6 +69,21 @@ export function truncateFrom(items: readonly Item[], id: string): Item[] {
   return i < 0 ? items.slice() : items.slice(0, i);
 }
 
+/**
+ * Applies a completed edit (`POST .../edit`): keeps items before `editedId`, inserts the server's
+ * `replacement` user item, and preserves any newer items that already arrived via SSE after
+ * `replacement.id` (preventing the edited user message from disappearing on SSE/HTTP race).
+ */
+export function applyEdit(items: readonly Item[], editedId: string, replacement: Item): Item[] {
+  const i = items.findIndex((x) => x.id === editedId);
+  if (i < 0) return upsertItem(items, replacement);
+  const prefix = items.slice(0, i);
+  const afterEdited = items.slice(i + 1);
+  const rIdx = afterEdited.findIndex((x) => x.id === replacement.id);
+  const tail = rIdx >= 0 ? afterEdited.slice(rIdx + 1) : [];
+  return [...prefix, replacement, ...tail];
+}
+
 /** A `conversation` event on the list: the row changes in place, the list stays newest first. */
 export function upsertSummary(list: readonly ConversationSummary[], ev: ConversationEvent): ConversationSummary[] {
   const i = list.findIndex((c) => c.id === ev.id);
@@ -320,30 +335,38 @@ export function dateBucket(ms: number, now: number): DateBucket {
 }
 
 export interface ConversationGroup {
-  /** `ws:<id>` for a workspace's conversations, `date:<bucket>` for plain chats by date. */
+  /** `pinned` for pinned conversations, `ws:<id>` for a workspace, `date:<bucket>` for plain chats by date. */
   key: string;
+  pinned?: boolean;
   workspace: Workspace | null;
   bucket: DateBucket | null;
   items: ConversationSummary[];
 }
 
 /**
- * The sidebar's list: each workspace's conversations together (the workspace with the newest
- * conversation first), then the chats with no workspace by date. A conversation whose workspace the
- * server no longer lists is a plain chat here.
+ * The sidebar's list: pinned conversations for the active chatter first (newest first), then each
+ * workspace's conversations together (the workspace with the newest conversation first), then the
+ * chats with no workspace by date. A conversation whose workspace the server no longer lists is a
+ * plain chat here.
  */
 export function groupConversations(
   list: readonly ConversationSummary[],
   workspaces: readonly Workspace[],
   now: number,
   query = '',
+  pinnedIds?: ReadonlySet<string>,
 ): ConversationGroup[] {
   const q = query.trim().toLowerCase();
   const sorted = sortNewest(list.filter((c) => !q || (c.title || '').toLowerCase().includes(q)));
+  const pinnedItems: ConversationSummary[] = [];
   const byWs = new Map<string, ConversationGroup>();
   const byDate = new Map<DateBucket, ConversationGroup>();
   const wsGroups: ConversationGroup[] = [];
   for (const c of sorted) {
+    if (pinnedIds?.has(c.id)) {
+      pinnedItems.push(c);
+      continue;
+    }
     const ws = c.workspace ? workspaces.find((w) => w.id === c.workspace) : undefined;
     if (ws) {
       let g = byWs.get(ws.id);
@@ -364,7 +387,11 @@ export function groupConversations(
     g.items.push(c);
   }
   const order: DateBucket[] = ['today', 'yesterday', 'week', 'month', 'older'];
-  return [...wsGroups, ...order.flatMap((b) => (byDate.has(b) ? [byDate.get(b)!] : []))];
+  const out: ConversationGroup[] = [];
+  if (pinnedItems.length > 0) {
+    out.push({ key: 'pinned', pinned: true, workspace: null, bucket: null, items: pinnedItems });
+  }
+  return [...out, ...wsGroups, ...order.map((b) => byDate.get(b)).filter((g): g is ConversationGroup => Boolean(g))];
 }
 
 /** A conversation's states while its round goes on. */

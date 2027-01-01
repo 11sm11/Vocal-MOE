@@ -23,6 +23,7 @@ struct AgentRouteDeps {
     agent::AgentStore * store = nullptr;
     EngineHost * host = nullptr;
     EventBus * bus = nullptr;
+    McpHub * mcp = nullptr;
     std::string user_skills_dir;         // `<data>/skills`: where a person's own skills are written
     json clients;                        // catalog/clients.json, parsed ({} when there is none)
     Connections * connections = nullptr; // Connect and Disconnect over that catalog

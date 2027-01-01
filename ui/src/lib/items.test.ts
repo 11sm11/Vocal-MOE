@@ -3,6 +3,7 @@ import type { ConversationSummary, Item, ToolItem } from './agent';
 import { t } from './text';
 import {
   applyAgentEvent,
+  applyEdit,
   applyDelta,
   blocks,
   dateBucket,
@@ -242,5 +243,62 @@ describe('applyAgentEvent', () => {
   it('changes nothing on another event or a payload that is not JSON', () => {
     expect(applyAgentEvent(view(), ev('token', { wall_ms: 3 }), ctx)).toEqual({ patch: {}, notices: [] });
     expect(applyAgentEvent(view(), { event: 'item', data: '{' }, ctx)).toEqual({ patch: {}, notices: [] });
+  });
+});
+
+describe('applyEdit', () => {
+  const u = (id: string, text: string): Item => ({ id, kind: 'user', text });
+  const a = (id: string, text: string): Item => ({ id, kind: 'assistant', text });
+
+  it('keeps the edited user message visible when HTTP resolves before SSE', () => {
+    const before: Item[] = [u('u1', 'first'), a('a1', 'reply1'), u('u2', 'old'), a('a2', 'old reply')];
+    const replacement = u('u3', 'edited prompt');
+    const afterHttp = applyEdit(before, 'u2', replacement);
+    expect(afterHttp.map((i) => i.id)).toEqual(['u1', 'a1', 'u3']);
+    // SSE echoing the same user item and then streaming the assistant reply keeps u3 visible.
+    const afterSse = upsertItem(afterHttp, replacement);
+    const withReply = applyDelta(afterSse, { conversation: 'c1', item: 'a3', text: 'new answer' });
+    expect(withReply.map((i) => i.id)).toEqual(['u1', 'a1', 'u3', 'a3']);
+  });
+
+  it('keeps the edited user message and early streamed reply when SSE arrives before HTTP resolves', () => {
+    const replacement = u('u3', 'edited prompt');
+    const earlyReply = a('a3', 'streaming...');
+    const raced: Item[] = [u('u1', 'first'), a('a1', 'reply1'), u('u2', 'old'), a('a2', 'old reply'), replacement, earlyReply];
+    const afterHttp = applyEdit(raced, 'u2', replacement);
+    expect(afterHttp.map((i) => i.id)).toEqual(['u1', 'a1', 'u3', 'a3']);
+    expect((afterHttp[2] as { text: string }).text).toBe('edited prompt');
+  });
+});
+
+describe('groupConversations pinning', () => {
+  const mk = (id: string, updated: number, workspace: string | null = null): ConversationSummary => ({
+    id,
+    title: id,
+    workspace,
+    mode: 'ask',
+    route: 'local',
+    state: 'idle',
+    updated,
+  });
+
+  it('places pinned conversations at the top newest-first without duplicating them in lower groups', () => {
+    const now = Date.UTC(2026, 11, 31, 18, 0, 0);
+    const list = [
+      mk('c1', now / 1000 - 3600),
+      mk('c2', now / 1000 - 7200),
+      mk('c3', now / 1000 - 60),
+    ];
+    const alexPins = new Set(['c2', 'c1']);
+    const groups = groupConversations(list, [], now, '', alexPins);
+    expect(groups[0].key).toBe('pinned');
+    expect(groups[0].pinned).toBe(true);
+    expect(groups[0].items.map((c) => c.id)).toEqual(['c1', 'c2']);
+    expect(groups.slice(1).flatMap((g) => g.items.map((c) => c.id))).toEqual(['c3']);
+
+    // Different chatter with no pins sees no pinned group.
+    const caseyGroups = groupConversations(list, [], now, '', new Set());
+    expect(caseyGroups.some((g) => g.pinned)).toBe(false);
+    expect(caseyGroups[0].items.map((c) => c.id)).toEqual(['c3', 'c1', 'c2']);
   });
 });

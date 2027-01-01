@@ -35,6 +35,10 @@ export interface ConversationSummary {
   task?: string | null;
   /** The person's own system prompt ('' for none). */
   system?: string;
+  /** Matching message excerpt returned by GET /api/conversations/search when matched in body text. */
+  match_snippet?: string;
+  /** Whether this conversation is pinned for the queried chatter. */
+  pinned?: boolean;
 }
 
 /** `composing`: the model is still writing the call (docs/agent.md, "Items"); it runs once written. */

@@ -116,6 +116,7 @@ bool is_chat_route(const std::string & method, const std::string & path) {
     if (path == "/api/conversations") return m == "GET" || m == "POST";
     // Household and per-chatter memories: family members on the chat password read and edit them.
     if (path == "/api/memories") return m == "GET" || m == "PUT";
+    if (path == "/api/memories/mcp") return m == "GET" || m == "POST" || m == "DELETE";
     // Images made on this PC, shown by a chat client such as Vocal MOE Remote.
     if (path == "/api/generated-images/imagine") return m == "POST";
     // Interactive WebView2 challenge clearing inside chat (Vocal MOE Remote / LAN browser).
@@ -136,6 +137,7 @@ bool is_chat_route(const std::string & method, const std::string & path) {
     if (slash == 0 || rest.find('/', slash + 1) != std::string::npos) return false;
     const std::string tail = rest.substr(slash + 1);
     if (tail == "system") return m == "GET";
+    if (tail == "pin") return m == "PUT";
     return (tail == "messages" || tail == "edit" || tail == "stop") && m == "POST";
 }
 

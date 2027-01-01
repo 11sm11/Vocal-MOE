@@ -3,16 +3,21 @@
 #include "access.h"
 #include "agent_skills.h"
 #include "agent_tools.h"
+#include "code_run.h"
 #include "connect.h"
 #include "http_reply.h"
 #include "platform.h"
 
 #include <cpp-httplib/httplib.h>
 
+#include <atomic>
+#include <chrono>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <random>
+#include <memory>
 #include <mutex>
 #include <sstream>
 
@@ -719,6 +724,367 @@ void register_conversation_routes(httplib::Server & svr, const AgentRouteDeps & 
     });
 }
 
+namespace {
+bool conversation_workspace(const AgentRouteDeps & d, const json & conv, std::string & root);
+} // namespace
+
+// ---- pages run in a full browser tab ----
+//
+// A blob: URL opened from the UI would carry the UI's own Content-Security-Policy (no inline
+// script) and, in the Windows app, new windows are not opened at all. So a page to run is kept on
+// the server under an unguessable token and served at /run-page/<token>/<name>, outside /api (a new
+// tab cannot send the key), as a normal page with no sandbox. A workspace page is served from its
+// own folder, so its relative scripts, styles and images load too.
+
+namespace {
+
+constexpr size_t k_run_pages_max = 64;
+constexpr size_t k_run_page_max_code = 8 * 1024 * 1024;
+
+struct RunPage {
+    std::string html;      // a code block's page
+    std::string root;      // a workspace page: the workspace folder
+    std::string dir;       // a workspace page: the folder of the page, relative to the root ("" = root)
+    std::chrono::steady_clock::time_point made;
+};
+
+std::mutex g_run_pages_mutex;
+std::map<std::string, RunPage> g_run_pages;
+
+std::string new_page_token() {
+    static std::mutex m;
+    static std::mt19937_64 rng{std::random_device{}()};
+    std::lock_guard<std::mutex> lk(m);
+    static const char * hex = "0123456789abcdef";
+    std::string t;
+    for (int i = 0; i < 4; ++i) {
+        const uint64_t v = rng();
+        for (int b = 0; b < 16; ++b) t += hex[(v >> (b * 4)) & 15];
+    }
+    return t;
+}
+
+std::string url_segment(const std::string & s) {
+    std::string out;
+    static const char * hex = "0123456789ABCDEF";
+    for (unsigned char c : s) {
+        if (std::isalnum(c) || c == '.' || c == '-' || c == '_' || c == '/')
+            out += (char) c;
+        else {
+            out += '%';
+            out += hex[c >> 4];
+            out += hex[c & 15];
+        }
+    }
+    return out;
+}
+
+bool is_page_ext(const std::string & path) {
+    std::string ext = fs::u8path(path).extension().u8string();
+    for (char & c : ext)
+        c = (char) std::tolower((unsigned char) c);
+    return ext == ".html" || ext == ".htm" || ext == ".svg";
+}
+
+std::string svg_page(const std::string & svg) {
+    return "<!doctype html><html><head><meta charset=\"utf-8\"><title>SVG</title></head><body style=\"margin:0\">" + svg +
+           "</body></html>";
+}
+
+} // namespace
+
+void register_run_page_routes(httplib::Server & svr, const AgentRouteDeps & d) {
+    svr.Post("/api/code/page", [&d](const httplib::Request & req, httplib::Response & res) {
+        json body;
+        if (!parse_body(req, res, body)) return;
+        if (!body.is_object()) return send_error(res, 400, "a JSON object is expected", "invalid_request");
+        RunPage page;
+        std::string name = "page.html";
+        const std::string conv_id = body.value("conversation_id", std::string());
+        if (body.contains("path")) {
+            // A workspace HTML or SVG file of a conversation.
+            if (!body["path"].is_string() || conv_id.empty())
+                return send_error(res, 400, "path and conversation_id are required", "invalid_request");
+            json conv;
+            if (!d.store->conversation(conv_id, conv)) return send_error(res, 404, "no such conversation", "not_found");
+            if (chat_hidden_id(d, conv_id)) return refuse_chat_tier(res);
+            if (!conversation_workspace(d, conv, page.root))
+                return send_error(res, 404, "this conversation has no workspace", "not_found");
+            const std::string requested = body["path"].get<std::string>();
+            std::string abs, err;
+            if (!resolve_in_workspace(page.root, requested, abs, err)) return send_error(res, 403, err, "outside_workspace");
+            std::error_code ec;
+            if (!fs::is_regular_file(fs::u8path(abs), ec)) return send_error(res, 404, "no such file", "not_found");
+            if (!is_page_ext(abs)) return send_error(res, 415, "only an HTML page or an SVG can be run", "unsupported");
+            const std::string rel = workspace_relative(page.root, abs);
+            const size_t slash = rel.rfind('/');
+            page.dir = slash == std::string::npos ? "" : rel.substr(0, slash);
+            name = fs::u8path(rel).filename().u8string();
+        } else {
+            if (!body.contains("code") || !body["code"].is_string())
+                return send_error(res, 400, "code is missing", "invalid_request");
+            page.html = body["code"].get<std::string>();
+            if (page.html.size() > k_run_page_max_code) return send_error(res, 413, "the code is too long to run", "too_large");
+            const std::string lang = body.value("language", std::string("html"));
+            const std::string lower = [&] {
+                std::string l = lang;
+                for (char & c : l) c = (char) std::tolower((unsigned char) c);
+                return l;
+            }();
+            if (lower == "svg") {
+                page.html = svg_page(page.html);
+                name = "drawing.html";
+            }
+        }
+        page.made = std::chrono::steady_clock::now();
+        const std::string token = new_page_token();
+        {
+            std::lock_guard<std::mutex> lk(g_run_pages_mutex);
+            // Forget the oldest when there are many.
+            while (g_run_pages.size() >= k_run_pages_max) {
+                auto oldest = g_run_pages.begin();
+                for (auto it = g_run_pages.begin(); it != g_run_pages.end(); ++it)
+                    if (it->second.made < oldest->second.made) oldest = it;
+                g_run_pages.erase(oldest);
+            }
+            g_run_pages[token] = std::move(page);
+        }
+        send_json(res, json{{"url", "/run-page/" + token + "/" + url_segment(name)}});
+    });
+
+    svr.Get(R"(/run-page/([0-9a-f]{64})(?:/(.*))?)", [](const httplib::Request & req, httplib::Response & res) {
+        RunPage page;
+        {
+            std::lock_guard<std::mutex> lk(g_run_pages_mutex);
+            const auto it = g_run_pages.find(req.matches[1].str());
+            if (it == g_run_pages.end()) return send_error(res, 404, "this page is no longer available: run it again", "not_found");
+            page = it->second;
+        }
+        const std::string rest = req.matches.size() > 2 ? req.matches[2].str() : std::string();
+        std::string body, type = "text/html; charset=utf-8";
+        if (page.root.empty()) {
+            body = page.html;
+        } else {
+            const std::string rel = (page.dir.empty() ? "" : page.dir + "/") + rest;
+            std::string abs, err;
+            if (rest.empty() || !resolve_in_workspace(page.root, rel, abs, err))
+                return send_error(res, 404, "no such file", "not_found");
+            std::error_code ec;
+            if (!fs::is_regular_file(fs::u8path(abs), ec)) return send_error(res, 404, "no such file", "not_found");
+            std::ifstream f(fs::u8path(abs), std::ios::binary);
+            std::ostringstream ss;
+            ss << f.rdbuf();
+            body = ss.str();
+            if (is_page_ext(abs) && fs::u8path(abs).extension().u8string() != ".html" &&
+                fs::u8path(abs).extension().u8string() != ".htm") {
+                body = svg_page(body);
+            } else if (!is_page_ext(abs)) {
+                type = content_type_of(abs);
+            }
+        }
+        res.set_content(body, type);
+        // A normal page: its own inline script and styles run, and it may load what a page loads.
+        // Set here, before the post-routing handler, which keeps a header a route already set.
+        res.set_header("Content-Security-Policy",
+                       "default-src * data: blob: 'unsafe-inline' 'unsafe-eval'; script-src * data: blob: "
+                       "'unsafe-inline' 'unsafe-eval'; style-src * 'unsafe-inline'; img-src * data: blob:; "
+                       "font-src * data:; media-src * data: blob:; connect-src *; worker-src * blob:; "
+                       "frame-src * data: blob:; frame-ancestors 'none'");
+        res.set_header("Cache-Control", "no-store");
+        res.set_header("Referrer-Policy", "no-referrer");
+    });
+}
+
+// ---- code block Run, and a conversation's workspace files ----
+
+namespace {
+
+constexpr int k_code_run_timeout_s = 60;
+constexpr size_t k_code_run_max_output = 256 * 1024;
+constexpr size_t k_code_run_max_code = 1024 * 1024;
+constexpr size_t k_code_run_max_active = 8;
+constexpr size_t k_workspace_files_limit = 2000;
+constexpr uintmax_t k_workspace_download_max_bytes = 512ull * 1024 * 1024;
+
+std::mutex g_code_runs_mutex;
+std::map<std::string, std::shared_ptr<std::atomic<bool>>> g_code_runs;
+
+bool valid_run_id(const std::string & id) {
+    if (id.empty() || id.size() > 64) return false;
+    for (unsigned char c : id)
+        if (!std::isalnum(c) && c != '-' && c != '_') return false;
+    return true;
+}
+
+// The folder a conversation's workspace is, or false when it has none.
+bool conversation_workspace(const AgentRouteDeps & d, const json & conv, std::string & root) {
+    json w;
+    if (!conv.value("workspace", json(nullptr)).is_string() ||
+        !d.store->workspace(conv["workspace"].get<std::string>(), w))
+        return false;
+    root = w.value("path", "");
+    return !root.empty();
+}
+
+std::string download_disposition(const std::string & name) {
+    std::string ascii, encoded;
+    static const char * hex = "0123456789ABCDEF";
+    for (unsigned char c : name) {
+        const bool safe = std::isalnum(c) || c == '.' || c == '-' || c == '_' || c == ' ';
+        ascii += (c >= 0x20 && c < 0x7f && c != '"' && c != '\\') ? (char) c : '_';
+        if (safe)
+            encoded += (char) c;
+        else {
+            encoded += '%';
+            encoded += hex[c >> 4];
+            encoded += hex[c & 15];
+        }
+    }
+    return "attachment; filename=\"" + ascii + "\"; filename*=UTF-8''" + encoded;
+}
+
+} // namespace
+
+void register_code_routes(httplib::Server & svr, const AgentRouteDeps & d) {
+    // Runs a Python code block of a chat message, only ever on the person's click of Run. The
+    // script is written to a temp folder and runs in the conversation's workspace when it has one,
+    // else in that temp folder. The answer comes when the script ends, is stopped, or times out.
+    svr.Post("/api/code/run", [&d](const httplib::Request & req, httplib::Response & res) {
+        if (refuse_chat_only(d, res)) return;
+        json body;
+        if (!parse_body(req, res, body)) return;
+        if (!body.is_object()) return send_error(res, 400, "a JSON object is expected", "invalid_request");
+        const std::string language = body.value("language", std::string("python"));
+        if (language != "python" && language != "py")
+            return send_error(res, 400, "only python can be run", "invalid_request");
+        if (!body.contains("code") || !body["code"].is_string())
+            return send_error(res, 400, "code is missing", "invalid_request");
+        const std::string code = body["code"].get<std::string>();
+        if (code.size() > k_code_run_max_code) return send_error(res, 413, "the code is too long to run", "too_large");
+        const std::string conv_id = body.value("conversation_id", std::string());
+        std::string cwd;
+        if (!conv_id.empty()) {
+            json conv;
+            if (!d.store->conversation(conv_id, conv)) return send_error(res, 404, "no such conversation", "not_found");
+            if (chat_hidden_id(d, conv_id)) return refuse_chat_tier(res);
+            conversation_workspace(d, conv, cwd);
+        }
+        std::string run_id = body.value("run_id", std::string());
+        if (run_id.empty()) run_id = "r" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+        if (!valid_run_id(run_id)) return send_error(res, 400, "run_id is not valid", "invalid_request");
+
+        auto flag = std::make_shared<std::atomic<bool>>(false);
+        {
+            std::lock_guard<std::mutex> lk(g_code_runs_mutex);
+            if (g_code_runs.count(run_id)) return send_error(res, 409, "that run_id is already running", "conflict");
+            if (g_code_runs.size() >= k_code_run_max_active)
+                return send_error(res, 429, "too many code blocks are running: stop one first", "busy");
+            g_code_runs[run_id] = flag;
+        }
+        struct Unregister {
+            std::string id;
+            ~Unregister() {
+                std::lock_guard<std::mutex> lk(g_code_runs_mutex);
+                g_code_runs.erase(id);
+            }
+        } unregister{run_id};
+
+        std::error_code ec;
+        const fs::path dir = fs::temp_directory_path(ec) / fs::u8path("vocal-moe-code-" + run_id);
+        if (ec || (!fs::create_directories(dir, ec) && !fs::is_directory(dir, ec)))
+            return send_error(res, 500, "could not make a temp folder for the script", "io_error");
+        const fs::path script = dir / "snippet.py";
+        {
+            std::ofstream f(script, std::ios::binary | std::ios::trunc);
+            f.write(code.data(), (std::streamsize) code.size());
+            if (!f) {
+                fs::remove_all(dir, ec);
+                return send_error(res, 500, "could not write the script", "io_error");
+            }
+        }
+        if (cwd.empty() || !fs::is_directory(fs::u8path(cwd), ec)) cwd = dir.u8string();
+        const CodeRunResult r =
+            run_python_script(script.u8string(), cwd, k_code_run_timeout_s, k_code_run_max_output, *flag);
+        fs::remove_all(dir, ec);
+        if (!r.started) return send_error(res, 500, r.error, "not_started");
+        send_json(res, json{{"run_id", run_id},
+                            {"stdout", r.out},
+                            {"stderr", r.err},
+                            {"exit_code", r.exit_code},
+                            {"timed_out", r.timed_out},
+                            {"stopped", r.stopped},
+                            {"truncated", r.truncated},
+                            {"cwd", cwd}});
+    });
+
+    // The Stop button: ends the run and everything it started.
+    svr.Post("/api/code/stop", [](const httplib::Request & req, httplib::Response & res) {
+        json body;
+        if (!parse_body(req, res, body)) return;
+        const std::string run_id = body.is_object() ? body.value("run_id", std::string()) : std::string();
+        if (!valid_run_id(run_id)) return send_error(res, 400, "run_id is missing", "invalid_request");
+        bool found = false;
+        {
+            std::lock_guard<std::mutex> lk(g_code_runs_mutex);
+            const auto it = g_code_runs.find(run_id);
+            if (it != g_code_runs.end()) {
+                it->second->store(true);
+                found = true;
+            }
+        }
+        send_json(res, json{{"stopped", found}});
+    });
+
+    // The files of a conversation's workspace, newest first.
+    svr.Get(R"(/api/conversations/([^/]+)/workspace/files)", [&d](const httplib::Request & req, httplib::Response & res) {
+        json conv;
+        if (!d.store->conversation(req.matches[1].str(), conv))
+            return send_error(res, 404, "no such conversation", "not_found");
+        if (chat_hidden_id(d, req.matches[1].str())) return refuse_chat_tier(res);
+        std::string root;
+        if (!conversation_workspace(d, conv, root))
+            return send_error(res, 404, "this conversation has no workspace", "not_found");
+        bool truncated = false;
+        json files = json::array();
+        for (const WorkspaceFile & f : list_workspace_files(root, k_workspace_files_limit, truncated))
+            files.push_back(json{{"path", f.path}, {"size", f.size}, {"mtime", f.mtime}});
+        send_json(res, json{{"files", files}, {"truncated", truncated}});
+    });
+
+    // One workspace file, as a download under its own name. Only a plain relative path inside the
+    // workspace: no `..`, no absolute path, and no link that leads out of it.
+    svr.Get(R"(/api/conversations/([^/]+)/workspace/download)", [&d](const httplib::Request & req, httplib::Response & res) {
+        json conv;
+        if (!d.store->conversation(req.matches[1].str(), conv))
+            return send_error(res, 404, "no such conversation", "not_found");
+        if (chat_hidden_id(d, req.matches[1].str())) return refuse_chat_tier(res);
+        std::string root;
+        if (!conversation_workspace(d, conv, root))
+            return send_error(res, 404, "this conversation has no workspace", "not_found");
+        const std::string requested = req.get_param_value("path");
+        if (requested.empty()) return send_error(res, 400, "path is missing", "invalid_request");
+        const fs::path rp = fs::u8path(requested);
+        bool dotdot = false;
+        for (const fs::path & part : rp)
+            if (part == "..") dotdot = true;
+        if (dotdot || rp.is_absolute() || rp.has_root_name() || rp.has_root_directory() ||
+            requested.find('\\') != std::string::npos || requested.find(':') != std::string::npos)
+            return send_error(res, 403, "path must be relative to the workspace", "outside_workspace");
+        std::string path, err;
+        if (!resolve_in_workspace(root, requested, path, err)) return send_error(res, 403, err, "outside_workspace");
+        std::error_code ec;
+        if (!fs::is_regular_file(fs::u8path(path), ec)) return send_error(res, 404, "no such file", "not_found");
+        if (fs::file_size(fs::u8path(path), ec) > k_workspace_download_max_bytes)
+            return send_error(res, 413, "the file is too large to download", "too_large");
+        std::ifstream f(fs::u8path(path), std::ios::binary);
+        std::ostringstream ss;
+        ss << f.rdbuf();
+        res.set_content(ss.str(), "application/octet-stream");
+        res.set_header("Content-Disposition", download_disposition(fs::u8path(path).filename().u8string()));
+        res.set_header("Cache-Control", "no-store");
+    });
+}
+
 // The folders the agent works in, and the skills it may use there.
 void register_workspace_routes(httplib::Server & svr, const AgentRouteDeps & d) {
     // ---- workspaces ----
@@ -1272,6 +1638,8 @@ void register_generated_image_routes(httplib::Server & svr, const AgentRouteDeps
 void register_agent_routes(httplib::Server & svr, const AgentRouteDeps & d) {
     register_conversation_routes(svr, d);
     register_workspace_routes(svr, d);
+    register_code_routes(svr, d);
+    register_run_page_routes(svr, d);
     register_schedule_routes(svr, d);
     register_connect_routes(svr, d);
     register_tools_routes(svr, d);

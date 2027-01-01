@@ -1,11 +1,10 @@
 <script lang="ts">
-  // Model output as sanitised Markdown (lib/markdown), with a copy button and a download button on
+  // Model output as sanitised Markdown (lib/markdown), with a copy button, a download button and a Run button on
   // every code block. The buttons are this UI's own, added after the sanitiser ran: the model's text
   // can carry none.
   import { renderMarkdown } from '../../lib/markdown';
   import { markdownImages } from '../../lib/markdownImages';
   import { addCodeBlockBars } from '../../lib/codeBlocks';
-  import { preview } from '../../stores/preview.svelte';
   import { agent } from '../../stores/agent.svelte';
 
   let { text }: { text: string } = $props();
@@ -13,7 +12,7 @@
 
   function copyButtons(node: HTMLElement, _html: string) {
     const add = () =>
-      addCodeBlockBars(node, (code, lang) => preview.showHtml(agent.currentId, code, lang));
+      addCodeBlockBars(node, () => agent.currentId);
     add();
     return { update: () => queueMicrotask(add) };
   }
@@ -107,6 +106,36 @@
   .md :global(.code-run) {
     display: inline-flex;
     align-items: center;
+    gap: 2px;
+  }
+  /* A Python run's output, right under its code block. */
+  .md :global(.code-output) {
+    border-top: var(--edge) solid var(--line);
+    padding: var(--s2) var(--s3);
+    font-size: var(--fs-sm);
+  }
+  .md :global(.code-output-head) {
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    color: var(--muted);
+    font-size: var(--fs-xs);
+  }
+  .md :global(.code-output-status) {
+    flex: 1;
+  }
+  .md :global(.code-output pre) {
+    margin: var(--s1) 0 0;
+    padding: 0;
+    max-height: 18rem;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    background: none;
+    border: none;
+  }
+  .md :global(.code-output-stderr) {
+    color: var(--err);
   }
   .md :global(img) {
     max-width: 100%;

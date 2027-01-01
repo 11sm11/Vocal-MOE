@@ -35,6 +35,7 @@
   import { draftText, tailLines } from '../../lib/toolDraft';
   import { agent } from '../../stores/agent.svelte';
   import { preview } from '../../stores/preview.svelte';
+  import { downloadWorkspaceFile, isHtmlPath, openWorkspaceFileInNewTab } from '../../lib/codeRun';
   import { previewRequest } from '../../lib/previewAuto';
   import { t } from '../../lib/text';
   import GeneratedImage from './GeneratedImage.svelte';
@@ -98,8 +99,18 @@
       <span class="badge {STATE_TONE[item.state] ?? ''}">{t(`tool.state.${item.state}`)}</span>
     {/if}
     {#if item.file && item.state === 'done'}
-      <button type="button" class="ghost small" onclick={() => preview.show(conversation, item.file ?? '', previewTitle)}>
-        <Icon name="eye" size={15} />{item.tool === 'open_preview' ? t('preview.openIn') : t('preview.open')}
+      {#if isHtmlPath(item.file)}
+        <!-- A workspace page or drawing runs in a full new browser tab, not the sandboxed preview. -->
+        <button type="button" class="ghost small" onclick={() => openWorkspaceFileInNewTab(conversation, item.file ?? '').catch(() => {})}>
+          <Icon name="external" size={15} />{item.tool === 'open_preview' ? t('preview.openIn') : t('preview.open')}
+        </button>
+      {:else}
+        <button type="button" class="ghost small" onclick={() => preview.show(conversation, item.file ?? '', previewTitle)}>
+          <Icon name="eye" size={15} />{item.tool === 'open_preview' ? t('preview.openIn') : t('preview.open')}
+        </button>
+      {/if}
+      <button type="button" class="ghost small" title={t('action.download')} onclick={() => downloadWorkspaceFile(conversation, item.file ?? '').catch(() => {})}>
+        {t('action.download')}
       </button>
     {/if}
     {#if !waiting && item.state !== 'composing' && (item.result || item.diff || detail || item.args)}

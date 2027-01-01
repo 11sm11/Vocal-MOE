@@ -611,6 +611,93 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   background: var(--hover);
 }
 
+.code-run-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.code-output {
+  border-top: 1px solid var(--border, rgba(128, 128, 128, 0.3));
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
+.code-output-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.code-output-status {
+  flex: 1;
+}
+
+.code-output pre {
+  margin: 6px 0 0;
+  max-height: 18rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.code-output-stderr {
+  color: var(--err, #e5534b);
+}
+
+.ws-files-wrap {
+  position: relative;
+}
+
+.ws-files-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 50;
+  width: min(26rem, 92vw);
+  max-height: 60vh;
+  overflow: auto;
+  background: var(--surface, #1e1e1e);
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.3));
+  border-radius: 10px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+  padding: 8px;
+  font-size: 13px;
+}
+
+.ws-files-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  padding: 0 4px 4px;
+}
+
+.ws-files-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 4px;
+}
+
+.ws-files-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono, monospace);
+}
+
+.ws-files-size,
+.ws-files-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .code-buttons {
   display: flex;
   align-items: center;
@@ -1291,6 +1378,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
         <div id="header-title" class="topbar-title">New chat</div>
         <div id="header-model" class="topbar-sub">Connecting…</div>
       </div>
+      <div id="ws-files-wrap" class="ws-files-wrap hidden">
+        <button id="ws-files-btn" class="copy-btn" type="button" aria-haspopup="dialog" aria-expanded="false" title="Workspace files, newest first">Files</button>
+        <div id="ws-files-pop" class="ws-files-pop hidden" role="dialog" aria-label="Workspace files"></div>
+      </div>
       <button id="new-chat-btn" class="icon-btn" type="button" aria-label="New chat">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
       </button>
@@ -1733,6 +1824,284 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
 
+  /* ---- code block Run: HTML/SVG in a full new tab, Python on the host with output below ---- */
+
+  function isRunnableBlock(lang, code) {
+    var l = String(lang || "").trim().toLowerCase();
+    if (l === "html" || l === "htm" || l === "svg") return true;
+    if (l) return false;
+    return /^\s*(<!doctype\s+html|<html[\s>]|<svg[\s>])/i.test(code || "");
+  }
+
+  function isPythonBlock(lang) {
+    var l = String(lang || "").trim().toLowerCase();
+    return l === "python" || l === "py" || l === "python3";
+  }
+
+  // The page is kept on the server and served at /run-page/<token>/<name> as a normal page: a blob:
+  // URL would carry this page's Content-Security-Policy, which allows no inline script.
+  function openInNewTab(code, lang) {
+    var tab = window.open("", "_blank");
+    if (tab) tab.opener = null;
+    var l = String(lang || "").trim().toLowerCase();
+    var svg = l === "svg" || (/^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(code) && !/<html[\s>]/i.test(code));
+    apiRequest("POST", "/api/code/page", { code: code, language: svg ? "svg" : "html" }).then(function (r) {
+      var abs = new URL(r.url, location.href).href;
+      if (tab) tab.location.href = abs;
+      else {
+        var a = document.createElement("a");
+        a.href = abs;
+        a.target = "_blank";
+        a.rel = "noopener";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+    }, function () {
+      if (tab) tab.close();
+    });
+  }
+
+  // Python runs in progress or finished, by message id and block index, so a redraw of the
+  // transcript puts the output panel back under its block.
+  var codeRuns = {};
+
+  function runKey(itemId, idx) {
+    return (state.openConv ? state.openConv.id : "") + "/" + itemId + "/" + idx;
+  }
+
+  function renderRunPanel(block, key) {
+    var run = codeRuns[key];
+    var old = block.querySelector(":scope > .code-output");
+    if (old) old.remove();
+    if (!run || run.hidden) return;
+    var panel = document.createElement("div");
+    panel.className = "code-output";
+    var head = document.createElement("div");
+    head.className = "code-output-head";
+    var status = document.createElement("span");
+    status.className = "code-output-status";
+    status.textContent = run.status;
+    head.appendChild(status);
+    if (run.running) {
+      var stop = document.createElement("button");
+      stop.type = "button";
+      stop.className = "copy-btn";
+      stop.textContent = "Stop";
+      stop.disabled = !!run.stopping;
+      stop.addEventListener("click", function () {
+        run.stopping = true;
+        run.status = "Stopping\u2026";
+        apiRequest("POST", "/api/code/stop", { run_id: run.runId }).catch(function () {});
+        refreshRunPanels(key);
+      });
+      head.appendChild(stop);
+    } else {
+      var clear = document.createElement("button");
+      clear.type = "button";
+      clear.className = "copy-btn";
+      clear.textContent = "Clear";
+      clear.addEventListener("click", function () {
+        run.hidden = true;
+        refreshRunPanels(key);
+      });
+      head.appendChild(clear);
+    }
+    panel.appendChild(head);
+    if (run.stdout) {
+      var out = document.createElement("pre");
+      out.className = "code-output-stdout";
+      out.textContent = run.stdout;
+      panel.appendChild(out);
+    }
+    if (run.stderr) {
+      var err = document.createElement("pre");
+      err.className = "code-output-stderr";
+      err.textContent = run.stderr;
+      panel.appendChild(err);
+    }
+    block.appendChild(panel);
+    var btn = block.querySelector("[data-run-python]");
+    if (btn) btn.disabled = !!run.running;
+  }
+
+  function refreshRunPanels(key) {
+    var blocks = document.querySelectorAll('.code-block[data-run-key="' + key.replace(/"/g, "") + '"]');
+    for (var i = 0; i < blocks.length; i++) renderRunPanel(blocks[i], key);
+  }
+
+  function startPythonRun(block, key, code) {
+    var run = {
+      runId: "r" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10),
+      running: true,
+      stopping: false,
+      hidden: false,
+      status: "Running\u2026",
+      stdout: "",
+      stderr: ""
+    };
+    codeRuns[key] = run;
+    refreshRunPanels(key);
+    apiRequest("POST", "/api/code/run", {
+      language: "python",
+      code: code,
+      conversation_id: state.openConv ? state.openConv.id : "",
+      run_id: run.runId
+    }).then(function (r) {
+      r = r || {};
+      run.running = false;
+      run.stdout = r.stdout || "";
+      run.stderr = r.stderr || "";
+      var s = run.stopping || r.stopped ? "Stopped" : r.timed_out ? "Timed out after 60 s" : "Exit code " + r.exit_code;
+      if (!run.stdout && !run.stderr) s += " \u00b7 no output";
+      if (r.truncated) s += " \u00b7 output cut";
+      run.status = s;
+      refreshRunPanels(key);
+    }, function (e) {
+      run.running = false;
+      run.stderr = (e && e.message) || "Could not run this code.";
+      run.status = "Could not run";
+      refreshRunPanels(key);
+    });
+  }
+
+  /* ---- workspace Files: list and download the open conversation's workspace files ---- */
+
+  function downloadBlob(name, blob) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  function fetchAuthed(path) {
+    var headers = {};
+    if (state.token) headers.Authorization = "Bearer " + state.token;
+    return fetch(path, { headers: headers, cache: "no-store" }).then(function (res) {
+      if (res.status === 401) handleUnauthorized();
+      if (!res.ok) throw new Error("Request failed (" + res.status + ")");
+      return res;
+    });
+  }
+
+  function downloadWorkspaceFile(convId, path) {
+    return fetchAuthed("/api/conversations/" + encodeURIComponent(convId) + "/workspace/download?path=" + encodeURIComponent(path))
+      .then(function (res) { return res.blob(); })
+      .then(function (blob) { downloadBlob(path.split("/").pop() || path, blob); });
+  }
+
+  function formatSize(n) {
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+    return (n / (1024 * 1024)).toFixed(1) + " MB";
+  }
+
+  function wsFilesEls() {
+    return {
+      wrap: document.getElementById("ws-files-wrap"),
+      btn: document.getElementById("ws-files-btn"),
+      pop: document.getElementById("ws-files-pop")
+    };
+  }
+
+  function closeWsFiles() {
+    var els = wsFilesEls();
+    if (!els.pop) return;
+    els.pop.classList.add("hidden");
+    els.btn.setAttribute("aria-expanded", "false");
+  }
+
+  function loadWsFiles() {
+    var els = wsFilesEls();
+    var conv = state.openConv;
+    if (!conv || !conv.workspace) return;
+    var convId = conv.id;
+    els.pop.textContent = "";
+    var head = document.createElement("div");
+    head.className = "ws-files-head";
+    var title = document.createElement("span");
+    title.textContent = "Workspace files, newest first";
+    var refresh = document.createElement("button");
+    refresh.type = "button";
+    refresh.className = "copy-btn";
+    refresh.textContent = "Refresh";
+    refresh.addEventListener("click", loadWsFiles);
+    head.appendChild(title);
+    head.appendChild(refresh);
+    els.pop.appendChild(head);
+    var note = document.createElement("div");
+    note.className = "ws-files-note";
+    note.textContent = "Loading\u2026";
+    els.pop.appendChild(note);
+    fetchAuthed("/api/conversations/" + encodeURIComponent(convId) + "/workspace/files")
+      .then(function (res) { return res.json(); })
+      .then(function (data) {
+        if (!state.openConv || state.openConv.id !== convId) return;
+        var files = (data && data.files) || [];
+        note.textContent = files.length ? "" : "No files in this workspace yet.";
+        if (!files.length) return;
+        note.remove();
+        files.forEach(function (f) {
+          var row = document.createElement("div");
+          row.className = "ws-files-row";
+          var path = document.createElement("span");
+          path.className = "ws-files-path";
+          path.textContent = f.path;
+          path.title = f.path + (f.mtime ? " \u00b7 " + new Date(f.mtime * 1000).toLocaleString() : "");
+          var size = document.createElement("span");
+          size.className = "ws-files-size";
+          size.textContent = formatSize(f.size || 0);
+          var dl = document.createElement("button");
+          dl.type = "button";
+          dl.className = "copy-btn";
+          dl.textContent = "Download";
+          dl.addEventListener("click", function () {
+            downloadWorkspaceFile(convId, f.path).catch(function () {
+              dl.textContent = "Failed";
+              setTimeout(function () { dl.textContent = "Download"; }, 1500);
+            });
+          });
+          row.appendChild(path);
+          row.appendChild(size);
+          row.appendChild(dl);
+          els.pop.appendChild(row);
+        });
+        if (data && data.truncated) {
+          var more = document.createElement("div");
+          more.className = "ws-files-note";
+          more.textContent = "Only the first " + files.length + " files are listed.";
+          els.pop.appendChild(more);
+        }
+      })
+      .catch(function () {
+        note.textContent = "Could not list the workspace files.";
+      });
+  }
+
+  function setupWsFiles() {
+    var els = wsFilesEls();
+    if (!els.btn) return;
+    els.btn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var opening = els.pop.classList.contains("hidden");
+      if (opening) {
+        els.pop.classList.remove("hidden");
+        els.btn.setAttribute("aria-expanded", "true");
+        loadWsFiles();
+      } else {
+        closeWsFiles();
+      }
+    });
+    document.addEventListener("click", function (e) {
+      if (!els.wrap.contains(e.target)) closeWsFiles();
+    });
+  }
+
   function copyText(text) {
     if (navigator.clipboard && window.isSecureContext) {
       return navigator.clipboard.writeText(text).then(function () { return true; }, function () {
@@ -1877,6 +2246,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
               '<span class="code-buttons">' +
                 '<button class="copy-btn" type="button" data-copy-code="' + cbMatch[1] + '">Copy</button>' +
                 '<button class="copy-btn" type="button" data-download-code="' + cbMatch[1] + '" title="Download" aria-label="Download">Download</button>' +
+                (isRunnableBlock(blk.lang, blk.code)
+                  ? '<button class="copy-btn code-run-btn" type="button" data-run-page="' + cbMatch[1] + '" title="Run in a new tab" aria-label="Run in a new tab">&#9654; Run</button>'
+                  : isPythonBlock(blk.lang)
+                    ? '<button class="copy-btn code-run-btn" type="button" data-run-python="' + cbMatch[1] + '" title="Run this Python code" aria-label="Run this Python code">&#9654; Run</button>'
+                    : "") +
               '</span>' +
             "</div>" +
             "<pre><code>" + escapeHtml(blk.code) + "</code></pre>" +
@@ -2532,7 +2906,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
       title: o && typeof o.title === "string" ? o.title : "",
       state: o && typeof o.state === "string" && o.state ? o.state : "idle",
       updated: timeMs(o ? o.updated : 0),
-      system: o && typeof o.system === "string" ? o.system : ""
+      system: o && typeof o.system === "string" ? o.system : "",
+      workspace: o && typeof o.workspace === "string" ? o.workspace : ""
     };
   }
 
@@ -2671,6 +3046,12 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   }
 
   function renderHeader() {
+    var wsWrap = document.getElementById("ws-files-wrap");
+    if (wsWrap) {
+      var hasWs = !!(state.signedIn && state.openConv && state.openConv.workspace);
+      wsWrap.classList.toggle("hidden", !hasWs);
+      if (!hasWs) closeWsFiles();
+    }
     dom.headerTitle.textContent = (state.openConv && state.openConv.title) ? state.openConv.title : "New chat";
     var sub = dom.headerModel;
     sub.className = "topbar-sub";
@@ -2954,6 +3335,30 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
             downloadText(codeFileName(blk ? blk.lang : ""), blk ? blk.code : "");
           });
         })(downloadBtns[d]);
+      }
+      var pageBtns = body.querySelectorAll("[data-run-page]");
+      for (var p = 0; p < pageBtns.length; p++) {
+        (function (btn) {
+          var blk = rendered.codeBlocks[Number(btn.getAttribute("data-run-page"))];
+          btn.addEventListener("click", function () {
+            if (blk) openInNewTab(blk.code, blk.lang || "html");
+          });
+        })(pageBtns[p]);
+      }
+      var pyBtns = body.querySelectorAll("[data-run-python]");
+      for (var q = 0; q < pyBtns.length; q++) {
+        (function (btn) {
+          var idx = Number(btn.getAttribute("data-run-python"));
+          var blk = rendered.codeBlocks[idx];
+          var block = btn.closest(".code-block");
+          if (!block) return;
+          var key = runKey(item.id, idx);
+          block.setAttribute("data-run-key", key);
+          btn.addEventListener("click", function () {
+            if (blk && !(codeRuns[key] && codeRuns[key].running)) startPythonRun(block, key, blk.code);
+          });
+          renderRunPanel(block, key);
+        })(pyBtns[q]);
       }
       card.appendChild(body);
     }
@@ -3815,6 +4220,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   setInterval(function () {
     if (state.signedIn && state.openConv && !document.hidden && !imagining) loadChatImages();
   }, 5000);
+
+  setupWsFiles();
 
   /* ---- boot ---- */
 

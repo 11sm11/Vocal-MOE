@@ -4,7 +4,7 @@
 // app fetches the list (desktop bridge checkReleases, desktop/main.cpp).
 
 /** The release this Windows desktop build is. Bump it with each Windows desktop release. */
-export const DESKTOP_RELEASE = 'beta-1.65';
+export const DESKTOP_RELEASE = 'beta-1.66';
 
 export const RELEASES_PAGE = 'https://github.com/11sm11/Vocal-MOE/releases';
 

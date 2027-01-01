@@ -23,6 +23,7 @@
   import { agent } from '../stores/agent.svelte';
   import { prefs } from '../stores/prefs.svelte';
   import { preview, BROWSER_DOCK_MIN_WIDTH } from '../stores/preview.svelte';
+  import WorkspaceFiles from '../components/chat/WorkspaceFiles.svelte';
   import { t, tp } from '../lib/text';
   import { server } from '../stores/server.svelte';
   import { CODE_CONTEXT_FULL, CODE_NO_MODEL, errorKey } from '../lib/api';
@@ -124,6 +125,7 @@
     {#if ws}<span class="badge" title={ws.path}><Icon name="folder" size={13} />{ws.name}</span>{/if}
     {#if agent.current && agent.mode !== 'ask'}<span class="badge {agent.mode === 'full' ? 'warn' : ''}">{t(`mode.${agent.mode}`)}</span>{/if}
     <span class="spacer"></span>
+    {#if ws && agent.currentId}<WorkspaceFiles conversation={agent.currentId} />{/if}
     <button
       type="button"
       class="ghost icon small"

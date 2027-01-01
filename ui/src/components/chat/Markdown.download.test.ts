@@ -16,7 +16,7 @@ function render(markdown: string): HTMLElement {
   const host = document.createElement('div');
   host.innerHTML = renderMarkdown(markdown);
   document.body.appendChild(host);
-  addCodeBlockBars(host, () => {});
+  addCodeBlockBars(host, () => '');
   return host;
 }
 
@@ -48,7 +48,7 @@ describe('code block Download button', () => {
     expect(dl).not.toBeNull();
     expect(dl?.getAttribute('title')).toBe('Download');
     // Adding the bars again (a streamed update) does not add a second Download.
-    addCodeBlockBars(host, () => {});
+    addCodeBlockBars(host, () => '');
     expect(host.querySelectorAll('button[aria-label="Download"]').length).toBe(2);
   });
 

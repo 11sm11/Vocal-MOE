@@ -1,4 +1,5 @@
 #include "gguf_offsets.h"
+#include "engram_sidecar.h"
 #include "tensor_names.h"
 #include "bmoe/log.h"
 
@@ -204,6 +205,10 @@ bool fill_all_offsets(const char * path, GgufOffsets & out, gguf_context * first
         const std::string sp = make_shard_path(prefix, no, count);
         gguf_context * gctx = open_meta(sp.c_str());
         if (!gctx) {
+            // A model renamed to `...-00001-of-00002.gguf` whose second "shard" is an Engram sidecar
+            // kept under its own name: the table is loaded from the sidecar, and every tensor the
+            // streamer reads is in the shards that are here.
+            if (!find_engram_sidecar(path).empty()) continue;
             log_printf(LogLevel::Error, "split model is missing shard %s", sp.c_str());
             out = GgufOffsets{};
             return false;

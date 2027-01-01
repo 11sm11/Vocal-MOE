@@ -1,5 +1,6 @@
 // Loading the model: the load itself, what the file says, the router hook and the warm-up capture.
 #include "session_impl.h"
+#include "../moe/engram_sidecar.h"
 
 namespace bmoe {
 
@@ -220,7 +221,7 @@ bool Session::Impl::load_model(Opening & o, llama_model ** reference) {
     // llama.cpp answers a model it cannot load with a null pointer and says why only in its log: the
     // first error line is kept and handed on with the failure, so every front-end shows the cause.
     detail::LlamaErrorCapture load_errors;
-    llama_model * m = llama_model_load_from_file(cfg.model_path.c_str(), mparams);
+    llama_model * m = load_model_file(cfg.model_path, mparams);
     // dt:open.load.failed
     if (!m) {
         if (o.stopped()) return false;

@@ -317,6 +317,12 @@ target_link_libraries(bmoe_tensor_names_test PRIVATE bmoe_core)
 target_include_directories(bmoe_tensor_names_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/moe)
 add_test(NAME tensor_names COMMAND bmoe_tensor_names_test)
 
+# The Engram sidecar beside a Qwen4 model, found and handed to llama.cpp with it.
+add_executable(bmoe_engram_sidecar_test engram_sidecar_test.cpp)
+target_link_libraries(bmoe_engram_sidecar_test PRIVATE bmoe_core)
+target_include_directories(bmoe_engram_sidecar_test PRIVATE ${CMAKE_SOURCE_DIR}/core/src/moe)
+add_test(NAME engram_sidecar COMMAND bmoe_engram_sidecar_test)
+
 # Which tensors of a file are its routed experts, from their shapes and the declared expert count:
 # every layout the gates run, the companions that share a name but not a rank, and the refusals.
 # Pure, so it runs without a model; the gates then prove each layout streams byte-identical.

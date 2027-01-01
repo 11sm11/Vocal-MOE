@@ -22,6 +22,7 @@
   import Tasks from './routes/Tasks.svelte';
   import { api } from './lib/api';
   import { href } from './lib/route';
+  import { keepsStartupConversation, openedOnDefault } from './lib/startupScreen';
   import { advisor } from './stores/advisor.svelte';
   import { agent } from './stores/agent.svelte';
   import { desktopState } from './stores/desktop.svelte';
@@ -32,6 +33,8 @@
   import { router } from './stores/router.svelte';
   import { server } from './stores/server.svelte';
 
+  // Opened with no screen named: a new conversation, which the startup load leaves on screen.
+  let startupPending = openedOnDefault(typeof location === 'undefined' ? '' : location.hash);
   let apiKey = $state('');
   let drawerOpen = $state(false);
   let width = $state(typeof window === 'undefined' ? 1280 : window.innerWidth);
@@ -91,12 +94,37 @@
     });
   });
 
+  // No startup load coming (turned off, no default model, or a model already loaded or loading
+  // before this window connected): the next load or measurement is the person's, and opens the Wizard.
+  $effect(() => {
+    const info = server.info;
+    const prefsReady = desktopState.info !== null;
+    untrack(() => {
+      if (!startupPending || !server.connected || !info) return;
+      if (info.state === 'planning' || info.state === 'loading') return;
+      if (desktopState.present && !prefsReady) return;
+      const willLoad =
+        desktopState.present &&
+        !!desktopState.prefs.loadDefaultModelOnStart &&
+        !!desktopState.prefs.defaultModel &&
+        info.model === null &&
+        info.state === 'empty' &&
+        info.last_load?.outcome !== 'ended_engine';
+      if (!willLoad && server.starts === 0) startupPending = false;
+    });
+  });
+
   // A measurement or a load that starts, from any screen or client, opens the Wizard, where its
   // progress and the plan it runs on are shown. The first-run setup keeps its own steps: it opens
   // the conversation once the model can answer.
   $effect(() => {
     if (server.starts === 0) return;
     untrack(() => {
+      if (keepsStartupConversation(startupPending, router.route)) {
+        startupPending = false;
+        return;
+      }
+      startupPending = false;
       if (router.route !== 'plan' && router.route !== 'setup') location.hash = href('plan');
     });
   });

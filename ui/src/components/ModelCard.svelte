@@ -12,10 +12,11 @@
   // is loaded, Stop while one is measured for or loads.
   import Icon from './Icon.svelte';
   import Moe from './Moe.svelte';
+  import Sparkline from './Sparkline.svelte';
   import { api } from '../lib/api';
   import { prefillShare } from '../lib/agent';
   import { justEnded } from '../lib/ended.svelte';
-  import { formatBytes, formatRate } from '../lib/format';
+  import { formatBytes, formatNum, formatRate } from '../lib/format';
   import { downloadSummary } from '../lib/library';
   import { LOGO, type LogoMood } from '../lib/logo';
   import { heldBytes } from '../lib/machine';
@@ -144,6 +145,14 @@
           {/each}
         </span>
       {:else if detail}<span class="state muted">{detail}</span>{/if}
+        <!-- The live tok/s curve of the Metrics page, small, under Compute. -->
+        <span class="toks">
+          <span class="toks-head">
+            <span class="lbl">{t('unit.tokPerSec')}</span>
+            <span class="val figure">{info?.generating && server.metrics.tokS !== null ? formatNum(server.metrics.tokS, 1) : '–'}</span>
+          </span>
+          <Sparkline values={server.metrics.tokHistory} label={t('metrics.speed.history')} width={120} height={18} compact />
+        </span>
       {#if downloads}
         <span class="state muted figure">{t('model.card.downloading', { pct: downloads.fraction !== null ? Math.round(downloads.fraction * 100) : 0 })}</span>
       {/if}
@@ -264,6 +273,21 @@
   .val {
     color: var(--text);
     text-align: right;
+  }
+  .toks {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-top: var(--s1);
+    font-size: var(--fs-xs);
+  }
+  .toks-head {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--s2);
+  }
+  .toks .lbl {
+    color: var(--muted);
   }
   .state {
     font-size: var(--fs-xs);

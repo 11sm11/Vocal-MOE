@@ -13,6 +13,7 @@
 #include "bmoe/probe.h"
 
 #include "../engine/draft_driver.h"
+#include "../moe/engram_sidecar.h"
 #include "../engine/kv_cache_type.h"
 #include "../moe/tensor_names.h"
 
@@ -57,7 +58,7 @@ uint32_t probe_engine_layers(const char * model_path) {
     mp.no_alloc = true;
     mp.load_mode = LLAMA_LOAD_MODE_NONE;
     mp.n_gpu_layers = 0;
-    llama_model * model = llama_model_load_from_file(model_path, mp);
+    llama_model * model = load_model_file(model_path, mp);
     if (!model) return 0;
     const int32_t n = llama_model_n_layer(model);
     llama_model_free(model);
@@ -78,7 +79,10 @@ Placement probe_placement(const char * model_path,
     if (!model_path || !*model_path || !model.ok) return pl;
     // One path, as llama.cpp's own loader takes it (common_model_load): the first file of a split set
     // stands for the set, by the split naming convention, as it did when the fitter took a C string.
-    const std::vector<std::string> model_paths{model_path};
+    std::vector<std::string> model_paths{model_path};
+    // An Engram sidecar beside the model is loaded with it, as the session loads it.
+    if (const std::vector<std::string> with_engram = model_load_paths(model_path); !with_engram.empty())
+        model_paths = with_engram;
 
     // The fitter works by asking every device it is handed, and a device that did not survive its own
     // probe is not one to ask again from this process: what ended the probe would end the plan. So it

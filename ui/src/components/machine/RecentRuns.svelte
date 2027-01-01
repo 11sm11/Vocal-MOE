@@ -74,8 +74,20 @@
             <span class="act-inline">{@render action(r)}</span>
           </td>
           <td>
-            <span class="badge {r.auto ? 'ok' : ''}">{r.auto ? t('machine.runs.auto') : t('machine.runs.manual')}</span>
-            {#each r.changed as c (c.key)}<span class="chip">{c.label}: {c.value_text}</span>{/each}
+            {#if r.changed.length}
+              <!-- The run's settings fold away, collapsed by default, so each run is a line or two. -->
+              <details class="setup">
+                <summary>
+                  <span class="badge {r.auto ? 'ok' : ''}">{r.auto ? t('machine.runs.auto') : t('machine.runs.manual')}</span>
+                  <span class="muted small">{t('machine.runs.setup')} ({r.changed.length})</span>
+                </summary>
+                <span class="chips">
+                  {#each r.changed as c (c.key)}<span class="chip">{c.label}: {c.value_text}</span>{/each}
+                </span>
+              </details>
+            {:else}
+              <span class="badge {r.auto ? 'ok' : ''}">{r.auto ? t('machine.runs.auto') : t('machine.runs.manual')}</span>
+            {/if}
           </td>
           <td class="r figure" data-label={t('machine.runs.expected')}>{r.predicted_tok_s ? rateText(r.predicted_tok_s) : '-'}</td>
           <td class="r figure" data-label={t('machine.runs.measured')}>
@@ -186,6 +198,17 @@
   td button {
     max-width: 100%;
     white-space: normal;
+  }
+  .setup summary {
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: var(--s1);
+    flex-wrap: wrap;
+  }
+  .chips {
+    display: block;
+    margin-top: var(--s1);
   }
   .chip {
     display: inline-block;

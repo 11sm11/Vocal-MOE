@@ -432,9 +432,9 @@ static void loop_tests() {
         const GenerateRequest r = rig->last_request();
         check(!r.messages.empty() && r.messages[0].role == "system" &&
                   r.messages[0].content.find("working directory") != std::string::npos &&
-                  r.messages[0].content.find(rig->ws.path.u8string()) == std::string::npos &&
+                  r.messages[0].content.find("The workspace directory is " + rig->ws.path.u8string()) != std::string::npos &&
                   r.messages[0].content.find("Mode: ask") != std::string::npos,
-              "the system prompt says the work is in the working directory, without its path, and the mode");
+              "the system prompt names the workspace directory, the working directory, and the mode");
         GenerateRequest first;
         {
             std::lock_guard<std::mutex> lk(rig->script.m);
@@ -455,6 +455,21 @@ static void loop_tests() {
               "a person's system prompt comes after the agent's, at its end");
         check(rig->agent->system_prompt(rig->conv(c), true) == with_own,
               "remote client also gets agent prompt plus the person's own system prompt");
+    }
+    {
+        // The workspace path is named only when a workspace is assigned; plain chat never sees it.
+        auto rig = std::make_unique<Rig>();
+        const std::string with_ws = rig->conversation("ask", true);
+        const std::string plain = rig->conversation("ask", false);
+        const std::string path = rig->ws.path.u8string();
+        check(rig->agent->system_prompt(rig->conv(with_ws), false).find("The workspace directory is " + path) !=
+                  std::string::npos,
+              "with a workspace assigned, the system prompt names its directory");
+        const std::string plain_prompt = rig->agent->system_prompt(rig->conv(plain), false);
+        check(plain_prompt.find(path) == std::string::npos &&
+                  plain_prompt.find("The workspace directory is") == std::string::npos &&
+                  plain_prompt.find("working directory") == std::string::npos,
+              "with no workspace assigned, the system prompt names no workspace directory");
     }
     {
         auto rig = std::make_unique<Rig>();

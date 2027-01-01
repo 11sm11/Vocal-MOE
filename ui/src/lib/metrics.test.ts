@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ema, mibPerSec, pushSample, sidebarTokRate, sparklinePoints, tokPerSec, wallShare } from './metrics';
+import { ema, mibPerSec, passTokPerSec, pushSample, sidebarTokRate, sparklinePoints, tokPerSec, wallShare } from './metrics';
 
 describe('rates', () => {
   it('tok/s is 1000 / wall_ms', () => {
@@ -69,5 +69,43 @@ describe('sidebarTokRate', () => {
     expect(sidebarTokRate(false, 31.2, 28.7)).toBe(28.7);
     expect(sidebarTokRate(false, null, 28.7)).toBe(28.7);
     expect(sidebarTokRate(false, null, 0)).toBeNull();
+  });
+});
+
+describe('passTokPerSec (live MTP rate)', () => {
+  it('a single-token step is 1000 / wall_ms', () => {
+    expect(passTokPerSec(50, 1)).toBe(20);
+    expect(passTokPerSec(50, undefined)).toBe(20);
+    expect(passTokPerSec(50, 0)).toBe(20);
+  });
+
+  it('an MTP pass counts every token it confirmed', () => {
+    expect(passTokPerSec(50, 3)).toBe(60);
+  });
+
+  it('is 0 when the token carries no time', () => {
+    expect(passTokPerSec(0, 3)).toBe(0);
+  });
+
+  it('keeps the live rate steady across an MTP pass and its bonus tokens', () => {
+    // One pass of 50 ms confirming 3 tokens, then the two bonus rows with wall_ms 0.
+    const events = [
+      { wall_ms: 50, mtp_batch: 3 },
+      { wall_ms: 0, mtp_batch: 3 },
+      { wall_ms: 0, mtp_batch: 3 },
+      { wall_ms: 50, mtp_batch: 3 },
+      { wall_ms: 0, mtp_batch: 3 },
+      { wall_ms: 0, mtp_batch: 3 },
+    ];
+    let tokS: number | null = null;
+    let history: number[] = [];
+    for (const t of events) {
+      if (!(t.wall_ms > 0)) continue; // bonus tokens are not samples (server store onToken)
+      const tok = passTokPerSec(t.wall_ms, t.mtp_batch);
+      tokS = ema(tokS, tok);
+      history = pushSample(history, tok, 60);
+    }
+    expect(tokS).toBe(60);
+    expect(history).toEqual([60, 60]);
   });
 });

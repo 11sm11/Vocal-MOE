@@ -5,6 +5,18 @@ export function tokPerSec(wallMs: number): number {
   return wallMs > 0 ? 1000 / wallMs : 0;
 }
 
+/**
+ * Instantaneous tokens per second for one token event. With MTP speculative decoding one pass can
+ * confirm several tokens: the first carries the pass's whole wall time and mtp_batch tokens, and the
+ * others carry wall_ms 0. So the pass's rate is mtp_batch * 1000 / wall_ms; a single-token step
+ * (mtp_batch 1 or absent) is 1000 / wall_ms. 0 when unmeasured.
+ */
+export function passTokPerSec(wallMs: number, mtpBatch: number | undefined): number {
+  if (!(wallMs > 0)) return 0;
+  const n = typeof mtpBatch === 'number' && mtpBatch >= 1 ? mtpBatch : 1;
+  return (n * 1000) / wallMs;
+}
+
 /** Flash read rate in MiB/s for one token. */
 export function mibPerSec(readMib: number, wallMs: number): number {
   return wallMs > 0 ? (readMib * 1000) / wallMs : 0;

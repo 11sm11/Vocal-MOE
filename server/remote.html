@@ -611,6 +611,12 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   background: var(--hover);
 }
 
+.code-buttons {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .code-block pre {
   margin: 0;
   padding: 11px 12px;
@@ -1688,6 +1694,45 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 
   /* ---- clipboard (works on plain HTTP LAN) ---- */
 
+  /* A code block saved as a file: the name comes from the language the model named on the fence. */
+  var CODE_FILE_NAMES = {
+    py: "code.py", python: "code.py",
+    html: "index.html", htm: "index.html",
+    js: "script.js", javascript: "script.js",
+    ts: "script.ts", typescript: "script.ts",
+    json: "data.json",
+    ps1: "script.ps1", powershell: "script.ps1",
+    sh: "script.sh", bash: "script.sh", zsh: "script.sh", shell: "script.sh",
+    css: "styles.css", sql: "query.sql",
+    yaml: "config.yaml", yml: "config.yaml",
+    xml: "data.xml", svg: "image.svg",
+    md: "document.md", markdown: "document.md",
+    cpp: "main.cpp", "c++": "main.cpp", cc: "main.cpp", cxx: "main.cpp",
+    c: "main.c",
+    cs: "Program.cs", csharp: "Program.cs", "c#": "Program.cs",
+    java: "Main.java",
+    kt: "Main.kt", kotlin: "Main.kt",
+    rs: "main.rs", rust: "main.rs",
+    go: "main.go"
+  };
+
+  function codeFileName(lang) {
+    var key = String(lang || "").trim().toLowerCase();
+    return Object.prototype.hasOwnProperty.call(CODE_FILE_NAMES, key) ? CODE_FILE_NAMES[key] : "snippet.txt";
+  }
+
+  function downloadText(name, text) {
+    var url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
   function copyText(text) {
     if (navigator.clipboard && window.isSecureContext) {
       return navigator.clipboard.writeText(text).then(function () { return true; }, function () {
@@ -1829,7 +1874,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
           '<div class="code-block" data-code-idx="' + cbMatch[1] + '">' +
             '<div class="code-header">' +
               '<span class="code-lang">' + (langLabel || "code") + "</span>" +
-              '<button class="copy-btn" type="button" data-copy-code="' + cbMatch[1] + '">Copy</button>' +
+              '<span class="code-buttons">' +
+                '<button class="copy-btn" type="button" data-copy-code="' + cbMatch[1] + '">Copy</button>' +
+                '<button class="copy-btn" type="button" data-download-code="' + cbMatch[1] + '" title="Download" aria-label="Download">Download</button>' +
+              '</span>' +
             "</div>" +
             "<pre><code>" + escapeHtml(blk.code) + "</code></pre>" +
           "</div>"
@@ -2896,6 +2944,16 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
             });
           });
         })(copyBtns[k]);
+      }
+      var downloadBtns = body.querySelectorAll("[data-download-code]");
+      for (var d = 0; d < downloadBtns.length; d++) {
+        (function (btn) {
+          var idx = Number(btn.getAttribute("data-download-code"));
+          var blk = rendered.codeBlocks[idx];
+          btn.addEventListener("click", function () {
+            downloadText(codeFileName(blk ? blk.lang : ""), blk ? blk.code : "");
+          });
+        })(downloadBtns[d]);
       }
       card.appendChild(body);
     }

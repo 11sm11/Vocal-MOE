@@ -1,24 +1,36 @@
 import { describe, expect, it } from 'vitest';
-import { codeExtension, codeFileName } from './codeDownload';
+import { codeFileName } from './codeDownload';
 
 describe('code block download names', () => {
   const cases: [string, string][] = [
-    ['python', 'py'], ['javascript', 'js'], ['js', 'js'], ['typescript', 'ts'], ['ts', 'ts'],
-    ['kotlin', 'kt'], ['kt', 'kt'], ['java', 'java'], ['cpp', 'cpp'], ['c++', 'cpp'], ['c', 'c'],
-    ['csharp', 'cs'], ['cs', 'cs'], ['html', 'html'], ['css', 'css'], ['json', 'json'],
-    ['yaml', 'yaml'], ['yml', 'yaml'], ['bash', 'sh'], ['sh', 'sh'], ['shell', 'sh'],
-    ['powershell', 'ps1'], ['ps1', 'ps1'], ['sql', 'sql'], ['markdown', 'md'], ['md', 'md'],
-    ['rust', 'rs'], ['rs', 'rs'], ['go', 'go'], ['xml', 'xml'],
+    ['py', 'code.py'], ['python', 'code.py'],
+    ['html', 'index.html'], ['htm', 'index.html'],
+    ['js', 'script.js'], ['javascript', 'script.js'],
+    ['ts', 'script.ts'], ['typescript', 'script.ts'],
+    ['json', 'data.json'],
+    ['ps1', 'script.ps1'], ['powershell', 'script.ps1'],
+    ['sh', 'script.sh'], ['bash', 'script.sh'], ['zsh', 'script.sh'],
+    ['css', 'styles.css'], ['sql', 'query.sql'],
+    ['yaml', 'config.yaml'], ['yml', 'config.yaml'],
+    ['xml', 'data.xml'], ['svg', 'image.svg'],
+    ['md', 'document.md'], ['markdown', 'document.md'],
+    ['cpp', 'main.cpp'], ['c++', 'main.cpp'], ['cc', 'main.cpp'],
+    ['c', 'main.c'],
+    ['cs', 'Program.cs'], ['csharp', 'Program.cs'],
+    ['java', 'Main.java'],
+    ['kt', 'Main.kt'], ['kotlin', 'Main.kt'],
+    ['rs', 'main.rs'], ['rust', 'main.rs'],
+    ['go', 'main.go'],
   ];
-  it.each(cases)('%s -> .%s', (lang, ext) => {
-    expect(codeExtension(lang)).toBe(ext);
-    expect(codeFileName(lang)).toBe('code.' + ext);
+  it.each(cases)('%s -> %s', (lang, name) => {
+    expect(codeFileName(lang)).toBe(name);
   });
   it('ignores case and spaces', () => {
     expect(codeFileName(' Python ')).toBe('code.py');
+    expect(codeFileName('HTML')).toBe('index.html');
   });
-  it('falls back to txt for an unknown or missing language', () => {
-    expect(codeFileName('brainfuck')).toBe('code.txt');
-    expect(codeFileName('')).toBe('code.txt');
+  it('falls back to snippet.txt for an unknown or missing language', () => {
+    expect(codeFileName('brainfuck')).toBe('snippet.txt');
+    expect(codeFileName('')).toBe('snippet.txt');
   });
 });

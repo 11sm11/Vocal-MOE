@@ -4,69 +4,22 @@
   // can carry none.
   import { renderMarkdown } from '../../lib/markdown';
   import { markdownImages } from '../../lib/markdownImages';
-  import { copier } from '../../lib/clipboard';
-  import { codeFileName } from '../../lib/codeDownload';
-  import { saveText } from '../../lib/save';
-  import { t } from '../../lib/text';
-  import { isRunnableBlock } from '../../lib/previewAuto';
+  import { addCodeBlockBars } from '../../lib/codeBlocks';
   import { preview } from '../../stores/preview.svelte';
   import { agent } from '../../stores/agent.svelte';
 
   let { text }: { text: string } = $props();
   let html = $derived(renderMarkdown(text));
 
-  const LABEL = { idle: 'action.copy', ok: 'action.copied', failed: 'action.copyFailed' } as const;
-
   function copyButtons(node: HTMLElement, _html: string) {
-    const add = () => {
-      for (const pre of node.querySelectorAll('pre')) {
-        if (pre.parentElement?.classList.contains('code-block')) continue;
-        const wrap = document.createElement('div');
-        wrap.className = 'code-block';
-        pre.replaceWith(wrap);
-        wrap.appendChild(pre);
-        const lang = pre.querySelector('code')?.className.match(/language-([\w+#.-]+)/)?.[1] ?? '';
-        const bar = document.createElement('div');
-        bar.className = 'code-bar';
-        const name = document.createElement('span');
-        name.textContent = lang;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'ghost small';
-        btn.textContent = t('action.copy');
-        const copy = copier((_, state) => (btn.textContent = t(LABEL[state])), { failureStays: false });
-        btn.addEventListener('click', () => copy(pre.textContent ?? ''));
-        const dl = document.createElement('button');
-        dl.type = 'button';
-        dl.className = 'ghost small';
-        dl.textContent = t('action.download');
-        dl.addEventListener('click', () => saveText(codeFileName(lang), pre.textContent ?? ''));
-        const buttons = document.createElement('span');
-        buttons.className = 'code-buttons';
-        buttons.append(btn, dl);
-        // An HTML (or SVG) block can be run in the Preview drawer, with no workspace needed.
-        if (isRunnableBlock(lang, pre.textContent ?? '')) {
-          const run = document.createElement('button');
-          run.type = 'button';
-          run.className = 'ghost small code-run';
-          run.title = t('preview.run');
-          run.setAttribute('aria-label', t('preview.run'));
-          run.innerHTML =
-            '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>';
-          run.addEventListener('click', () => preview.showHtml(agent.currentId, pre.textContent ?? '', lang || 'html'));
-          buttons.prepend(run);
-        }
-        bar.append(name, buttons);
-        wrap.prepend(bar);
-      }
-    };
+    const add = () =>
+      addCodeBlockBars(node, (code, lang) => preview.showHtml(agent.currentId, code, lang));
     add();
     return { update: () => queueMicrotask(add) };
   }
 </script>
 
 <div class="md" use:copyButtons={html} use:markdownImages={html}>{@html html}</div>
-
 <style>
   .md {
     overflow-wrap: anywhere;

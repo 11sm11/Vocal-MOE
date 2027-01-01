@@ -4,7 +4,7 @@ import { auth } from '../lib/auth';
 import { loadTarget } from '../lib/schema';
 import type { SseEvent } from '../lib/sse';
 import { isConfig, isDoneSummary, isDownloadEvent, isInfo, isPlanProgress, isTokenEvent } from '../lib/guards';
-import { ema, mibPerSec, pushSample, tokPerSec, wallShare } from '../lib/metrics';
+import { ema, mibPerSec, passTokPerSec, pushSample, wallShare } from '../lib/metrics';
 import type { Config, DoneSummary, DownloadEvent, Info, ParamSpec, Plan, PlanProgress, TokenEvent } from '../lib/types';
 
 const HISTORY = 120;
@@ -327,7 +327,13 @@ class ServerStore {
 
   private onToken(t: TokenEvent): void {
     const m = this.metrics;
-    const tok = tokPerSec(t.wall_ms);
+    // A bonus token from the same MTP pass carries no time of its own: it is not a new sample, so
+    // only the latest event moves on and the rates and histories keep the pass's reading.
+    if (!(t.wall_ms > 0)) {
+      this.metrics = { ...m, last: t };
+      return;
+    }
+    const tok = passTokPerSec(t.wall_ms, t.mtp_batch);
     const read = mibPerSec(t.read_mib, t.wall_ms);
     this.metrics = {
       last: t,

@@ -548,11 +548,13 @@ std::string Agent::base_system_prompt(const json & conv, bool remote) const {
     // follows a few plain rules better than many. What each tool does is in its own definition.
     std::string s = "You are a coding agent working for the person at this computer. Today is " + today() +
                     "; the computer runs " + d_.os_name + ".\n";
-    // Neither the folder's absolute path nor its name: a small model handed either prefixes it to
-    // what it writes (a folder tree, or a folder of that name, inside the workspace). Commands start
-    // there already; get_info gives the path when one is needed.
-    s += "You work in the person's project folder, which is the working directory. Give tools paths relative "
-         "to it, like `src/main.py` or `.`; nothing outside it can be reached.\n";
+    // The folder's absolute path is named so tools that run outside this process (a shell, an MCP
+    // server with its own working directory) can be pointed at it; built-in file tools still take
+    // paths relative to it.
+    s += "The workspace directory is " + ws +
+         " (already the working directory). Pass relative paths like `src/main.py` or `.` to built-in file tools; "
+         "for external or shell tools that ask for a working directory or full path, use this exact directory. "
+         "Nothing outside it can be reached by built-in file tools.\n";
     s += mode_words(conv.value("mode", "ask"));
     s += "\n";
     bool any = false;

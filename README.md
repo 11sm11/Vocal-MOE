@@ -69,6 +69,7 @@ under the run's Artifacts. Details of the changes are in [DARKPROOF.md](DARKPROO
 ## What's new in beta 1.64
 
 - **Memories ↔ `agent-mem` MCP integration (beta 1.64):** the sidebar **Memories** dialog automatically detects any connected MCP server exposing `memory_list` and `memory_write` (such as `agent-mem`), displays namespace tabs for the active chatter, `household`, and any other stored namespaces, and supports adding, editing, and deleting memories directly. When no memory MCP server is connected, it falls back cleanly to Vocal MOE's built-in file memories.
+  - **Optional MCP servers:** both `agentmem.py` and `chat_rag_mcp.py` (semantic search over past conversations) are included. See the [MCP setup guide](extras/mcp/README.md) to add them in **Settings → Tools → MCP**.
 - **Full-text conversation search (beta 1.64):** typing in the sidebar search box or the Conversations page search bar now searches inside saved conversation message bodies as well as titles, showing a short match snippet beneath each result.
 - **Per-chatter pinned conversations (beta 1.64):** each chatter can pin and unpin conversations independently; pinned chats stay in a **Pinned** group at the top of the sidebar and Conversations screen for that chatter.
 - **Wide chat toggle (beta 1.64):** a header button on the Chat screen widens the conversation column and composer to full width and remembers your choice across restarts.

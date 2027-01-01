@@ -77,7 +77,7 @@
           </li>
         {/each}
       </ul>
-      {#if truncated}<p class="note">Only the first {files.length} files are listed.</p>{/if}
+      {#if truncated}<p class="note">{t('workspace.files.truncated', { count: files.length })}</p>{/if}
     </div>
   {/if}
 </span>

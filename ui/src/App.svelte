@@ -30,6 +30,7 @@
   import { t } from './lib/text';
   import { preview, BROWSER_DOCK_MIN_WIDTH } from './stores/preview.svelte';
   import { PreviewAutoOpen } from './lib/previewAuto';
+  import { isHtmlPath } from './lib/codeRun';
   import { router } from './stores/router.svelte';
   import { server } from './stores/server.svelte';
 
@@ -152,7 +153,8 @@
     const items = agent.items;
     untrack(() => {
       const next = autoPreview.update(id, loading, items);
-      if (next && id) preview.show(id, next.path, next.title);
+      // HTML and SVG open only in a new browser tab, from the file's own button.
+      if (next && id && !isHtmlPath(next.path)) preview.show(id, next.path, next.title);
     });
   });
 

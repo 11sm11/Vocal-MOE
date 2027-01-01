@@ -733,6 +733,51 @@ static void loop_tests() {
 // ---------------------------------------------------------------------------------------------
 // Rules
 
+static void duplicate_workspace_tests() {
+    {
+        TempDir temp("duplicate");
+        const fs::path root = temp.path / "project";
+        fs::create_directories(root);
+        const std::string r = root.u8string();
+        std::string out, err;
+        const auto resolves = [&](const std::string & requested, const fs::path & expected) {
+            return resolve_agent_path(r, requested, out, err) && out == expected.u8string();
+        };
+        check(resolves("project/index.html", root / "index.html"), "a duplicated workspace folder name is removed");
+        check(resolves("./project/sub/index.html", root / "sub" / "index.html"),
+              "a duplicated prefix after ./ is removed");
+        check(resolves("project/", root), "the duplicated folder alone resolves to the workspace");
+        check(resolves("project-other/index.html", root / "project-other" / "index.html"),
+              "a different folder starting with the same letters is kept");
+        check(resolves("project", root / "project"), "a file named like the workspace is kept");
+        check(resolves("src/project/index.html", root / "src" / "project" / "index.html"),
+              "a folder name deeper in the path is kept");
+        check(resolves((root / "project" / "index.html").u8string(), root / "project" / "index.html"),
+              "an absolute path inside the workspace is unchanged");
+        check(!resolve_agent_path(r, "project/../../outside.txt", out, err),
+              "a duplicated prefix cannot reach outside the workspace");
+#ifdef _WIN32
+        check(resolves("PROJECT\\index.html", root / "index.html"), "a Windows duplicated prefix is removed");
+#endif
+        fs::create_directory(root / "project");
+        check(resolves("project/index.html", root / "project" / "index.html"),
+              "an existing nested folder named like the workspace is kept");
+    }
+    {
+        auto rig = std::make_unique<Rig>();
+        const std::string c = rig->conversation("full");
+        const std::string name = rig->ws.path.filename().u8string();
+        rig->say({{"", {call("write_file", {{"path", name + "/index.html"}, {"content", "one"}})}},
+                  {"", {call("edit_file", {{"path", name + "/index.html"}, {"edits", {{{"old_text", "one"}, {"new_text", "two"}}}}})}},
+                  {"Done.", {}}});
+        json item;
+        rig->agent->send(c, "write and edit", json::array(), false, false, item);
+        check(rig->wait_done(c), "duplicate path: the run ends");
+        check(slurp(rig->ws.path / "index.html") == "two" && !fs::exists(rig->ws.path / name),
+              "write_file and edit_file use the workspace root instead of a duplicated folder");
+    }
+}
+
 static void confinement_tests() {
     TempDir root("confine"), outside("outside");
     spit(root.path / "src" / "main.cpp", "int main() {}\n");
@@ -1947,6 +1992,26 @@ static void mcp_tests() {
     check(hub.tools().empty() && !hub.call("srv2", "echo", json::object(), text), "mcp: after shutdown nothing starts");
 }
 
+static void mcp_workspace_prompt_tests() {
+    {
+        FakeMcp state;
+        auto cfg = mcp_servers({"srv"});
+        cfg[0].trusted = true;
+        auto hub = std::make_unique<McpHub>(cfg, fake_mcp_start(state));
+        McpHub * h = hub.get();
+        auto rig = std::make_unique<Rig>(true, false, [h](AgentDeps & d) { d.mcp = h; });
+        const std::string c = rig->conversation("ask");
+        const std::string prompt = rig->agent->system_prompt(rig->conv(c), false);
+        check(prompt.find("The workspace directory is " + rig->ws.path.u8string()) != std::string::npos &&
+                  prompt.find("Never repeat the workspace folder's name") != std::string::npos,
+              "with only MCP tools on, the system prompt names the workspace and warns against repeating its name");
+        const std::string plain = rig->conversation("ask", false);
+        check(rig->agent->system_prompt(rig->conv(plain), false).find("The workspace directory is") == std::string::npos,
+              "with only MCP tools on and no workspace, the system prompt names no workspace");
+        rig.reset();
+    }
+}
+
 static void mcp_agent_tests() {
     FakeMcp state;
     auto hub = std::make_unique<McpHub>(mcp_servers({"srv", "read"}), fake_mcp_start(state));
@@ -2893,6 +2958,8 @@ static void memory_mcp_tests() {
 
 int main() {
     confinement_tests();
+    duplicate_workspace_tests();
+    mcp_workspace_prompt_tests();
     classifier_tests();
     diff_tests();
     workspace_tool_tests();

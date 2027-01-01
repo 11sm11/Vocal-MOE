@@ -23,6 +23,7 @@
   import { agent } from '../stores/agent.svelte';
   import { prefs } from '../stores/prefs.svelte';
   import { preview, BROWSER_DOCK_MIN_WIDTH } from '../stores/preview.svelte';
+  import { isHtmlPath, openWorkspaceFileInNewTab } from '../lib/codeRun';
   import WorkspaceFiles from '../components/chat/WorkspaceFiles.svelte';
   import { t, tp } from '../lib/text';
   import { server } from '../stores/server.svelte';
@@ -137,7 +138,10 @@
     <button type="button" class="ghost small" onclick={() => (showSystem = true)}>{t('system.show')}</button>
     <a class="button small context-box figure" href={keyHref('plan', contextKey)} title={contextTitle} aria-label={contextText + '. ' + contextTitle}>{contextText}</a>
     {#if file && (!preview.open || (preview.browserDocked && !preview.browserMinimized && windowWidth >= BROWSER_DOCK_MIN_WIDTH))}
-      <button type="button" class="ghost small" onclick={() => preview.show(agent.currentId, file)}><Icon name="eye" size={15} />{t('preview.show')}</button>
+      <button type="button" class="ghost small" onclick={() => {
+        if (isHtmlPath(file)) void openWorkspaceFileInNewTab(agent.currentId, file).catch(() => {});
+        else preview.show(agent.currentId, file);
+      }}><Icon name="eye" size={15} />{t('preview.show')}</button>
     {/if}
   </header>
 

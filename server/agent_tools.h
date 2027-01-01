@@ -44,6 +44,13 @@ bool resolve_in_workspace(const std::string & root,
                           std::string & out,
                           std::string & err);
 
+// A built-in agent tool's path: like resolve_in_workspace, but removes a duplicated leading
+// workspace folder name when that nested folder does not exist.
+bool resolve_agent_path(const std::string & root,
+                        const std::string & requested,
+                        std::string & out,
+                        std::string & err);
+
 // `abs` as the workspace-relative path a person reads ("src/main.cpp"), with forward slashes.
 std::string workspace_relative(const std::string & root, const std::string & abs);
 

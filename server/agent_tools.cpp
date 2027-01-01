@@ -56,6 +56,62 @@ bool resolve_in_workspace(const std::string & root,
     return true;
 }
 
+// Paths given to the built-in agent tools may repeat the workspace folder's name. Remove that
+// prefix once when the workspace has no such nested folder. HTTP routes keep exact resolution.
+bool resolve_agent_path(const std::string & root,
+                        const std::string & requested,
+                        std::string & out,
+                        std::string & err) {
+    const fs::path given = fs::u8path(requested);
+    if (requested.empty() || !given.is_relative() || given.has_root_name() || given.has_root_directory())
+        return resolve_in_workspace(root, requested, out, err);
+
+    std::error_code ec;
+    const fs::path real_root = fs::canonical(fs::u8path(root), ec);
+    if (ec) return resolve_in_workspace(root, requested, out, err);
+    const std::string name = real_root.filename().u8string();
+    const auto sep = [](char c) {
+#ifdef _WIN32
+        return c == '/' || c == '\\';
+#else
+        return c == '/';
+#endif
+    };
+    size_t start = 0;
+    while (start + 2 <= requested.size() && requested[start] == '.' &&
+           start + 1 < requested.size() && sep(requested[start + 1])) {
+        start += 2;
+        while (start < requested.size() && sep(requested[start])) ++start;
+    }
+    size_t end = start;
+    while (end < requested.size() && !sep(requested[end])) ++end;
+    if (end == requested.size() || name.empty())
+        return resolve_in_workspace(root, requested, out, err);
+
+    std::string first = requested.substr(start, end - start);
+    std::string expected = name;
+#ifdef _WIN32
+    for (char & c : first) c = (char) std::tolower((unsigned char) c);
+    for (char & c : expected) c = (char) std::tolower((unsigned char) c);
+#endif
+    if (first != expected)
+        return resolve_in_workspace(root, requested, out, err);
+
+    const fs::file_status nested = fs::symlink_status(real_root / real_root.filename(), ec);
+    if (fs::exists(nested) || (ec && nested.type() != fs::file_type::not_found))
+        return resolve_in_workspace(root, requested, out, err);
+    // A dangling link is an existing entry too: leave it for the normal resolver to refuse.
+    if (fs::is_symlink(nested))
+        return resolve_in_workspace(root, requested, out, err);
+
+    while (end < requested.size() && sep(requested[end])) ++end;
+    const std::string rest = requested.substr(end);
+    const fs::path remaining = fs::u8path(rest);
+    if (remaining.has_root_name() || remaining.has_root_directory())
+        return resolve_in_workspace(root, requested, out, err);
+    return resolve_in_workspace(root, rest.empty() ? std::string(".") : rest, out, err);
+}
+
 std::string workspace_relative(const std::string & root, const std::string & abs) {
     std::error_code ec;
     const fs::path real_root = fs::weakly_canonical(fs::u8path(root), ec);
@@ -485,7 +541,7 @@ bool write_whole(const std::string & path, const std::string & content, std::str
 
 ToolOutput read_file(const std::string & ws, const json & a) {
     std::string path, err, text;
-    if (!resolve_in_workspace(ws, arg_string(a, "path"), path, err)) return fail(err);
+    if (!resolve_agent_path(ws, arg_string(a, "path"), path, err)) return fail(err);
     std::error_code ec;
     if (fs::is_directory(fs::u8path(path), ec))
         return fail(arg_string(a, "path") + " is a folder: use file_glob_search");
@@ -528,7 +584,7 @@ PreviewTarget preview_target(const std::string & root, const std::string & reque
         t.err = "path is missing";
         return t;
     }
-    if (!resolve_in_workspace(root, requested, t.abs, t.err)) {
+    if (!resolve_agent_path(root, requested, t.abs, t.err)) {
         t.status = 403;
         return t;
     }
@@ -583,7 +639,7 @@ ToolOutput open_preview(const std::string & ws, const json & args) {
 ToolOutput file_glob_search(const std::string & ws, const json & a) {
     const std::string req = arg_string(a, "path", ".");
     std::string base, err;
-    if (!resolve_in_workspace(ws, req, base, err)) return fail(err);
+    if (!resolve_agent_path(ws, req, base, err)) return fail(err);
     std::error_code ec;
     if (!fs::is_directory(fs::u8path(base), ec)) return fail(req + " is not a folder");
     const std::string include = arg_string(a, "include", "**");
@@ -632,7 +688,7 @@ ToolOutput grep_search(const std::string & ws, const json & a) {
         return fail(std::string("invalid regex: ") + e.what());
     }
     std::string base, err;
-    if (!resolve_in_workspace(ws, req, base, err)) return fail(err);
+    if (!resolve_agent_path(ws, req, base, err)) return fail(err);
     const std::string include = arg_string(a, "include", "**");
     const std::string exclude = arg_string(a, "exclude");
     const long ctx = std::max(0L, arg_int(a, "context_lines", 0));

@@ -173,7 +173,7 @@ bool plan_change(const std::string & ws,
                  std::string & content,
                  std::string & diff,
                  std::string & err) {
-    if (!resolve_in_workspace(ws, arg(a, "path"), path, err)) return false;
+    if (!resolve_agent_path(ws, arg(a, "path"), path, err)) return false;
     std::error_code ec;
     if (fs::is_directory(fs::u8path(path), ec)) {
         err = arg(a, "path") + " is a folder";
@@ -541,6 +541,10 @@ std::string Agent::base_system_prompt(const json & conv, bool remote) const {
                  (has("tool_catalog") ? "look in tool_catalog or " : "") +
                  "write a small tool with create_tool; the person approves it. ";
         s += "Otherwise answer directly. When you use web pages, say which.";
+        if (!ws.empty())
+            s += "\nThe workspace directory is " + ws +
+                 " (already the working directory). For external or shell tools that ask for a working directory or full path, use this exact directory. "
+                 "Never repeat the workspace folder's name at the start of a relative path (e.g. write `index.html`, not `project/index.html`).";
         if (!own.empty()) s += "\n\n" + own;
         return s;
     }
@@ -554,6 +558,7 @@ std::string Agent::base_system_prompt(const json & conv, bool remote) const {
     s += "The workspace directory is " + ws +
          " (already the working directory). Pass relative paths like `src/main.py` or `.` to built-in file tools; "
          "for external or shell tools that ask for a working directory or full path, use this exact directory. "
+         "Never repeat the workspace folder's name at the start of a relative path (e.g. write `index.html`, not `project/index.html`). "
          "Nothing outside it can be reached by built-in file tools.\n";
     s += mode_words(conv.value("mode", "ask"));
     s += "\n";

@@ -5,7 +5,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0"></a>
   <img src="https://img.shields.io/badge/Android-10%2B%20·%20arm64-3ddc84" alt="Android 10+, arm64">
-  <img src="https://img.shields.io/badge/status-beta%201.40-orange" alt="Beta">
+  <img src="https://img.shields.io/badge/status-beta%201.64-orange" alt="Beta">
   <a href="https://github.com/Helldez/BigMoeOnEdge"><img src="https://img.shields.io/badge/fork%20of-BigMoeOnEdge-555" alt="Fork of BigMoeOnEdge"></a>
 </p>
 
@@ -26,9 +26,11 @@ searches the web and calls its tools; offline, the model and everything it knows
 the phone alone.
 
 <p align="center">
-  <a href="https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.40/vocal-moe-beta-1.40.apk"><img src="https://img.shields.io/badge/Download-latest%20APK-2ea44f?style=for-the-badge&logo=android&logoColor=white" height="44" alt="Download latest APK"></a>
+  <a href="https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.64/Vocal-MOE-beta-1.64-windows-x86_64-setup.exe"><img src="https://img.shields.io/badge/Download-Windows%20Installer-0078D6?style=for-the-badge&logo=windows&logoColor=white" height="44" alt="Download Windows Installer"></a>
+  &nbsp;
+  <a href="https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.64/vocal-moe-beta-1.64.apk"><img src="https://img.shields.io/badge/Download-Android%20APK-2ea44f?style=for-the-badge&logo=android&logoColor=white" height="44" alt="Download Android APK"></a>
   <br>
-  <sub>Android 10+ · arm64 · <a href="https://github.com/11sm11/Vocal-MOE/releases/tag/beta-1.40">release notes</a></sub>
+  <sub>Windows x64 &amp; Android 10+ arm64 · beta 1.64 · <a href="https://github.com/11sm11/Vocal-MOE/releases/tag/beta-1.64">release notes</a></sub>
 </p>
 
 > **Vocal MOE is a fork of [DarkProof Intelligence](https://github.com/actudoran8-source/DarkProof-Intelligence),
@@ -42,9 +44,9 @@ the phone alone.
 Vocal MOE adds voice to DarkProof Intelligence: talk to the AI and hear it answer, all from the chat screen.
 
 <p align="center">
-  <a href="https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.40/vocal-moe-beta-1.40.apk"><img src="https://img.shields.io/badge/Download-Voice%20APK-2ea44f?style=for-the-badge&logo=android&logoColor=white" height="44" alt="Download the Voice APK"></a>
+  <a href="https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.64/vocal-moe-beta-1.64.apk"><img src="https://img.shields.io/badge/Download-Voice%20APK-2ea44f?style=for-the-badge&logo=android&logoColor=white" height="44" alt="Download the Voice APK"></a>
   <br>
-  <sub>Pre-release · beta 1.40 · <a href="https://github.com/11sm11/Vocal-MOE/releases/tag/beta-1.40">release notes</a></sub>
+  <sub>Pre-release · beta 1.64 · <a href="https://github.com/11sm11/Vocal-MOE/releases/tag/beta-1.64">release notes</a></sub>
 </p>
 
 - **Read-aloud replies.** Tap the speaker to hear any answer spoken.
@@ -63,6 +65,34 @@ Vocal MOE adds voice to DarkProof Intelligence: talk to the AI and hear it answe
 This APK is a debug build, so Android will warn that it comes from an unknown source when you install it.
 To build it yourself, fork this repo, enable Actions, and run the **ci** workflow; the APK appears
 under the run's Artifacts. Details of the changes are in [DARKPROOF.md](DARKPROOF.md).
+
+## What's new in beta 1.64
+
+- **Memories ↔ `agent-mem` MCP integration (beta 1.64):** the sidebar **Memories** dialog automatically detects any connected MCP server exposing `memory_list` and `memory_write` (such as `agent-mem`), displays namespace tabs for the active chatter, `household`, and any other stored namespaces, and supports adding, editing, and deleting memories directly. When no memory MCP server is connected, it falls back cleanly to Vocal MOE's built-in file memories.
+- **Full-text conversation search (beta 1.64):** typing in the sidebar search box or the Conversations page search bar now searches inside saved conversation message bodies as well as titles, showing a short match snippet beneath each result.
+- **Per-chatter pinned conversations (beta 1.64):** each chatter can pin and unpin conversations independently; pinned chats stay in a **Pinned** group at the top of the sidebar and Conversations screen for that chatter.
+- **Wide chat toggle (beta 1.64):** a header button on the Chat screen widens the conversation column and composer to full width and remembers your choice across restarts.
+- **Sidebar mini `tok/s` hold (beta 1.64):** the compact sidebar speed graph holds the completed response's average `tok/s` after a reply finishes instead of clearing to `–`.
+- **Pencil edit fix (beta 1.64):** editing and resending a previous user message keeps the edited message visible in the chat immediately while the model replies.
+- **Android (`versionCode 149`):** ships all UI and server updates in `vocal-moe-beta-1.64.apk`.
+
+## What's new in beta 1.63
+
+- **Automatic Engram sidecar loading (beta 1.63):** detects sibling `*engram*.gguf_file` (or `engram/` subfolder / split-named) PLE-only sidecars holding `per_layer_token_embd.weight` and loads them automatically alongside the model via `llama_model_load_from_splits` for both inference and the hardware planner.
+- **Compact sidebar `tok/s` sparkline (beta 1.63):** adds a live mini `tok/s` graph below **Compute** inside the left-sidebar model card.
+- **Startup screen (beta 1.63):** auto-loading a default model on startup stays on a new conversation instead of switching away to the Wizard.
+- **Collapsible `Set up` in Last runs (beta 1.63):** wraps each Last runs row's setting pills inside a collapsed-by-default dropdown so recent runs stay compact and easy to scan.
+
+## What's new in beta 1.62
+
+- **Conversation-scoped live browser (beta 1.62):** scopes the live WebView2 browser state to its owning conversation so browser sessions opened in one chat never pop up in other conversations or on other users' devices.
+- **MCP Form Timeout fix (beta 1.62):** fixes saving MCP servers in Settings when a numeric timeout is entered.
+
+## Highlights from beta 1.41 – beta 1.61
+
+- **Interactive live WebView2 browser & agent tools (`beta 1.48` – `beta 1.61`):** adds WebView2 browser fallback for `web_fetch`, live co-browsing in chat (including remote viewing/input), `browser_click`/`browser_type`/`browser_scroll` tools, Dock Right/Minimize/off-screen capture, automatic pruning and collapsing of older browser screenshots in context, and bot-challenge detection.
+- **MCP server manager & vision loop (`beta 1.53` – `beta 1.54`):** adds an MCP server manager in Settings with backup/restore and inline custom tool editing, and feeds generated/edited images back to vision models.
+- **Mobile web chat & LoRA/planner upgrades (`beta 1.41` – `beta 1.47`):** adds `/remote` mobile web chat with per-person names, memories, uploads, and `/imagine`; multiple LoRA adapters with per-adapter strength; saved model plans; Start minimized to tray; and stage-direction stripping for spoken replies.
 
 ## What's new in beta 1.40
 
@@ -430,7 +460,7 @@ Every one of those calls appears as a card in the chat that you can open.
 
 > Vocal MOE is in **beta** and not on Google Play yet (closed testing comes first).
 
-**Download:** get [`vocal-moe-beta-1.40.apk`](https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.40/vocal-moe-beta-1.40.apk)
+**Download:** get [`vocal-moe-beta-1.40.apk`](https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.64/vocal-moe-beta-1.64.apk)
 from the [latest release](https://github.com/11sm11/Vocal-MOE/releases/tag/beta-1.40).
 For Windows, get [`Vocal-MOE-beta-1.40-windows-x86_64-setup.exe`](https://github.com/11sm11/Vocal-MOE/releases/download/beta-1.40/Vocal-MOE-beta-1.40-windows-x86_64-setup.exe).
 Open the APK on the phone and allow installing from your browser or file manager when Android asks.

@@ -200,6 +200,8 @@ export const api = {
   removeAdded: (id: string) => request<unknown>('DELETE', `api/hf/entry/${encodeURIComponent(id)}`),
   /** Settings > Tools of the Windows app, through the server (a browser without the desktop bridge). */
   toolsState: () => request<unknown>('GET', 'api/tools/state'),
+  /** Allow or decline the tool the model wants to add (create_tool, install_tool). */
+  toolsAnswer: (id: number, yes: boolean) => request<unknown>('POST', 'api/tools/answer', { id, yes }),
   toolsSet: (patch: unknown) => request<unknown>('POST', 'api/tools/set', patch),
   toolsImport: (text: string) => request<{ ok: boolean; message: string }>('POST', 'api/tools/import', { text }),
   toolsEnable: (name: string, on: boolean) => request<unknown>('POST', 'api/tools/enable', { name, on }),

@@ -10,6 +10,7 @@
   import { router } from '../stores/router.svelte';
   import { contextAdvice, dismissContextWarning, dismissedContextWarning, warningText } from '../lib/context';
   import { lastLoadText } from '../lib/lastLoad';
+  import { extractProfileFromTitle } from '../lib/profile';
   import { href } from '../lib/route';
   import { server } from '../stores/server.svelte';
   import { t } from '../lib/text';
@@ -27,6 +28,16 @@
   let measuringOnly = $derived(server.measuring && info?.state !== 'loading');
   let elapsed = $derived(server.loadBase ? Math.max(0, Math.round(server.loadBase.elapsed + (clock.now - server.loadBase.at) / 1000)) : 0);
   let unseen = $derived(!!info?.generating && !(router.route === 'chat' && (agent.running || agent.sending)));
+  // Who the answer being written is for: the chatter of the conversation that is running.
+  let writingTo = $derived.by(() => {
+    const names: string[] = [];
+    for (const c of agent.conversations) {
+      if (c.state !== 'running') continue;
+      const who = (c.chatter ?? '').trim() || extractProfileFromTitle(c.title || '') || '';
+      if (who && !names.some((n) => n.toLowerCase() === who.toLowerCase())) names.push(who);
+    }
+    return names.join(', ');
+  });
   let stopping = $state(false);
   async function stop() {
     stopping = true;
@@ -93,7 +104,7 @@
   {/if}
   {#if unseen}
     <p class="banner info">
-      <span class="skeleton spin"></span><span class="grow">{t('status.generating')}</span>
+      <span class="skeleton spin"></span><span class="grow">{writingTo ? t('status.generating.to', { chatter: writingTo }) : t('status.generating')}</span>
       <button type="button" class="button small" disabled={stopping} onclick={stop}>{t('composer.stop')}</button>
     </p>
   {/if}

@@ -112,6 +112,7 @@ export const en = {
   'status.stopped.measure': 'The measurement was stopped. The plan shown is the one held before it.',
   'status.ready': 'Ready',
   'status.generating': 'Writing an answer',
+  'status.generating.to': 'Writing to {chatter}',
   'status.error': 'Engine error',
   'status.error.long': 'The last model could not be loaded',
   'status.error.next': 'Open Models to load one again',

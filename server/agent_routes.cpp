@@ -1444,6 +1444,7 @@ void register_tools_routes(httplib::Server & svr, const AgentRouteDeps & d) {
             res.set_content(answer, "application/json");
         };
     };
+    svr.Post("/api/tools/answer", forward("/manage/answer"));
     svr.Post("/api/tools/set", forward("/manage/set"));
     svr.Post("/api/tools/import", forward("/manage/import"));
     svr.Post("/api/tools/enable", forward("/manage/enable"));

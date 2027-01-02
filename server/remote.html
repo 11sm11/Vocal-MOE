@@ -1246,6 +1246,22 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   flex: 1;
 }
 
+.tool-approval-reach {
+  margin: 0;
+  font-weight: 600;
+}
+.tool-approval-code {
+  margin: 0;
+  max-height: 240px;
+  overflow: auto;
+  font-size: 12px;
+  white-space: pre;
+  background: var(--surface2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+}
+
 .people-list {
   display: flex;
   flex-direction: column;
@@ -1492,6 +1508,24 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
     <div class="modal-footer">
       <button id="delete-cancel-btn" class="btn-text" type="button">Cancel</button>
       <button id="delete-confirm-btn" class="btn-text danger" type="button">Delete</button>
+    </div>
+  </div>
+</div>
+
+<div id="tool-approval-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tool-approval-title">
+  <div class="modal-card">
+    <div id="tool-approval-title" class="modal-header">Add this tool?</div>
+    <div class="modal-body">
+      <p id="tool-approval-desc" class="modal-note"></p>
+      <p id="tool-approval-origin" class="modal-note"></p>
+      <p id="tool-approval-reach" class="tool-approval-reach"></p>
+      <p id="tool-approval-replaces" class="modal-note hidden"></p>
+      <p class="modal-note">It runs in a sandbox: no access to your files or other apps; only the sites above.</p>
+      <pre id="tool-approval-code" class="tool-approval-code"></pre>
+    </div>
+    <div class="modal-footer">
+      <button id="tool-approval-decline" class="btn-text" type="button">Decline</button>
+      <button id="tool-approval-allow" class="btn-text accent" type="button">Allow</button>
     </div>
   </div>
 </div>
@@ -2907,7 +2941,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
       state: o && typeof o.state === "string" && o.state ? o.state : "idle",
       updated: timeMs(o ? o.updated : 0),
       system: o && typeof o.system === "string" ? o.system : "",
-      workspace: o && typeof o.workspace === "string" ? o.workspace : ""
+      workspace: o && typeof o.workspace === "string" ? o.workspace : "",
+      chatter: o && typeof o.chatter === "string" ? o.chatter : ""
     };
   }
 
@@ -2946,7 +2981,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
       title: data.title !== undefined ? String(data.title || "") : base.title,
       state: (data.state !== undefined && data.state) ? String(data.state) : base.state,
       updated: data.updated !== undefined ? (timeMs(data.updated) || base.updated) : base.updated,
-      system: data.system !== undefined ? String(data.system || "") : base.system
+      system: data.system !== undefined ? String(data.system || "") : base.system,
+      chatter: data.chatter !== undefined ? String(data.chatter || "") : (base.chatter || "")
     };
     if (idx >= 0) state.conversations.splice(idx, 1);
     if (!next.updated) {
@@ -3064,11 +3100,27 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
     } else if (modelState() === "loading" || modelState() === "planning") {
       sub.textContent = "Loading model\u2026";
       sub.classList.add("warn");
+    } else if (state.info && state.info.generating) {
+      var who = writingTo();
+      sub.textContent = who ? ("Writing to " + who + "…") : "Writing an answer…";
     } else if (modelName()) {
       sub.textContent = modelName();
     } else {
       sub.textContent = "No model loaded";
     }
+  }
+
+  /* Who the answer being written is for: the chatter of each running conversation. */
+  function writingTo() {
+    var names = [];
+    (state.conversations || []).forEach(function (c) {
+      if (!c || c.state !== "running") return;
+      var who = (c.chatter || "").trim() || extractProfileFromTitle(c.title || "") || "";
+      if (!who) return;
+      var dup = names.some(function (n) { return n.toLowerCase() === who.toLowerCase(); });
+      if (!dup) names.push(who);
+    });
+    return names.join(", ");
   }
 
   function renderDrawer() {
@@ -4222,6 +4274,67 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   }, 5000);
 
   setupWsFiles();
+
+  /* ---- a tool the model wants to add (create_tool, install_tool) ---- */
+
+  var toolAsk = null;
+  var toolAskBusy = false;
+
+  function hideToolApproval() {
+    toolAsk = null;
+    el("tool-approval-modal").classList.add("hidden");
+  }
+
+  function showToolApproval(a) {
+    var tool = a.tool || {};
+    var replaces = typeof a.replaces === "number" ? a.replaces : null;
+    el("tool-approval-title").textContent = (replaces !== null ? "Update the tool " : "Add the tool ") + (tool.name || "") + "?";
+    el("tool-approval-desc").textContent = typeof tool.description === "string" ? tool.description : "";
+    el("tool-approval-origin").textContent = "From: " + (typeof a.origin === "string" ? a.origin : "");
+    var hosts = Array.isArray(tool.hosts) ? tool.hosts.filter(function (h) { return typeof h === "string"; }) : [];
+    el("tool-approval-reach").textContent = "May reach: " + (hosts.length ? hosts.join(", ") : "no website (works offline)");
+    var rep = el("tool-approval-replaces");
+    rep.textContent = replaces !== null ? ("It replaces version " + replaces + ".") : "";
+    rep.classList.toggle("hidden", replaces === null);
+    el("tool-approval-code").textContent = typeof tool.code === "string" ? tool.code : "";
+    toolAsk = a;
+    el("tool-approval-modal").classList.remove("hidden");
+  }
+
+  async function pollToolApproval() {
+    if (!state.signedIn || toolAskBusy || document.hidden) return;
+    try {
+      var s = await apiRequest("GET", "/api/tools/state", null, { noAutoLogout: true });
+      var a = s && s.approval;
+      if (a && typeof a.id === "number" && a.tool && typeof a.tool === "object") {
+        if (!toolAsk || toolAsk.id !== a.id) showToolApproval(a);
+      } else if (toolAsk) {
+        hideToolApproval();
+      }
+    } catch (err) {
+      // A chat-only password (403) or no such route (404): nothing to show. A passing failure keeps what is shown.
+      var st = err && err.status;
+      if (toolAsk && (st === 401 || st === 403 || st === 404)) hideToolApproval();
+    }
+  }
+
+  async function answerToolApproval(yes) {
+    var a = toolAsk;
+    if (!a || toolAskBusy) return;
+    toolAskBusy = true;
+    hideToolApproval();
+    try {
+      await apiRequest("POST", "/api/tools/answer", { id: a.id, yes: yes }, { noAutoLogout: true });
+    } catch (_) {
+      // The next poll shows whether it is still waiting.
+    }
+    toolAskBusy = false;
+    pollToolApproval();
+  }
+
+  el("tool-approval-allow").addEventListener("click", function () { answerToolApproval(true); });
+  el("tool-approval-decline").addEventListener("click", function () { answerToolApproval(false); });
+  setInterval(pollToolApproval, 3000);
 
   /* ---- boot ---- */
 

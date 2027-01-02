@@ -4,27 +4,40 @@
   // (ToolApprovalDialog): what it does, where it came from, every site it may reach, and the code.
   import { onMount } from 'svelte';
   import Dialog from './Dialog.svelte';
+  import { api } from '../lib/api';
   import { desktop, desktopHas } from '../lib/desktop';
   import { approvalTitle, mayReach, readToolsState, type ToolApproval } from '../lib/tools';
 
   let ask = $state<ToolApproval | null>(null);
   let open = $state(false);
+  // The desktop window's bridge when there is one; a browser (on the network too) asks the server.
+  const bridged = desktopHas('toolsState');
 
   async function refresh() {
-    const s = readToolsState(await desktop.toolsState());
-    ask = s?.approval ?? null;
-    open = ask !== null;
+    try {
+      const s = readToolsState(bridged ? await desktop.toolsState() : await api.toolsState());
+      ask = s?.approval ?? null;
+      open = ask !== null;
+    } catch {
+      // A browser that may not read Tools (a chat-only password), or a passing failure: try again later.
+    }
   }
 
   async function answer(yes: boolean) {
     const a = ask;
     open = false;
-    if (a) await desktop.toolsAnswer(a.id, yes);
+    if (a) {
+      try {
+        if (bridged) await desktop.toolsAnswer(a.id, yes);
+        else await api.toolsAnswer(a.id, yes);
+      } catch {
+        // The next look shows whether it is still waiting.
+      }
+    }
     await refresh();
   }
 
   onMount(() => {
-    if (!desktopHas('toolsState')) return;
     void refresh();
     const again = () => void refresh();
     window.addEventListener('bmoe-tools-changed', again);

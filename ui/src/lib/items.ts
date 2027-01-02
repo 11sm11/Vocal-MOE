@@ -91,7 +91,16 @@ export function upsertSummary(list: readonly ConversationSummary[], ev: Conversa
   if (i < 0) {
     out = [
       ...list,
-      { id: ev.id, title: ev.title ?? '', workspace: null, mode: 'ask', route: 'local', state: ev.state ?? 'idle', updated: ev.updated ?? null },
+      {
+        id: ev.id,
+        title: ev.title ?? '',
+        workspace: null,
+        mode: 'ask',
+        route: 'local',
+        state: ev.state ?? 'idle',
+        updated: ev.updated ?? null,
+        ...(typeof ev.chatter === 'string' ? { chatter: ev.chatter } : {}),
+      },
     ];
   } else {
     out = list.slice();
@@ -101,6 +110,7 @@ export function upsertSummary(list: readonly ConversationSummary[], ev: Conversa
       title: ev.title ?? c.title,
       state: ev.state ?? c.state,
       updated: ev.updated ?? c.updated,
+      ...(typeof ev.chatter === 'string' ? { chatter: ev.chatter } : {}),
     };
   }
   return sortNewest(out);

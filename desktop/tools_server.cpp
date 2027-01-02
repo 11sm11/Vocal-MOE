@@ -2441,6 +2441,19 @@ bool ToolServer::start() {
         if (!manage_ok(req, res)) return;
         res.set_content(owner->state().dump(), "application/json");
     });
+    // The person's Allow / Decline for a tool the model wants to add (create_tool, install_tool),
+    // from a browser: the desktop window answers through its bridge instead.
+    d.svr.Post("/manage/answer", [owner, manage_ok](const httplib::Request & req, httplib::Response & res) {
+        if (!manage_ok(req, res)) return;
+        const json b = parse_json(req.body);
+        if (!b.is_object() || !b.contains("id") || !b["id"].is_number_integer() || !b.contains("yes") ||
+            !b["yes"].is_boolean()) {
+            res.status = 400;
+            res.set_content(json{{"ok", false}, {"message", "expected an id and true or false"}}.dump(), "application/json");
+            return;
+        }
+        res.set_content(owner->answer(b["id"].get<long long>(), b["yes"].get<bool>()).dump(), "application/json");
+    });
     d.svr.Post("/manage/set", [owner, manage_ok](const httplib::Request & req, httplib::Response & res) {
         if (!manage_ok(req, res)) return;
         try {

@@ -354,6 +354,11 @@ void Agent::shutdown() {
 
 // ---- state and events ----
 
+namespace {
+// Defined below: the chatter of a conversation, or "" when none is known.
+std::string conversation_chatter(const json & conv);
+} // namespace
+
 std::string Agent::live_state(const std::string & id, const std::string & stored) const {
     std::shared_ptr<Run> r;
     {
@@ -374,8 +379,11 @@ bool Agent::conversation(const std::string & id, json & out) const {
 
 json Agent::list_conversations() const {
     json list = d_.store->list_conversations();
-    for (json & c : list)
+    for (json & c : list) {
         c["state"] = live_state(c.value("id", ""), c.value("state", "idle"));
+        // Who this conversation is with, so a UI can say who an answer is being written to.
+        c["chatter"] = conversation_chatter(c);
+    }
     return list;
 }
 
@@ -400,7 +408,8 @@ void Agent::publish_conversation(const std::string & id) {
                     json{{"id", id},
                          {"title", c.value("title", "")},
                          {"state", c.value("state", "idle")},
-                         {"updated", c.value("updated", 0LL)}},
+                         {"updated", c.value("updated", 0LL)},
+                         {"chatter", conversation_chatter(c)}},
                     conversation_audience(c));
 }
 

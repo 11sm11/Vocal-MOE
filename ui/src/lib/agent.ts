@@ -35,6 +35,8 @@ export interface ConversationSummary {
   task?: string | null;
   /** The person's own system prompt ('' for none). */
   system?: string;
+  /** Who the conversation is with (its chatter, the name in its system prompt, or its title's prefix); '' when none. */
+  chatter?: string;
   /** Matching message excerpt returned by GET /api/conversations/search when matched in body text. */
   match_snippet?: string;
   /** Whether this conversation is pinned for the queried chatter. */
@@ -93,6 +95,7 @@ export interface ConversationEvent {
   title?: string;
   state?: ConversationState;
   updated?: WireTime;
+  chatter?: string;
 }
 export interface ItemEvent {
   conversation: string;
